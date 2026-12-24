@@ -86,10 +86,12 @@ const Quiet = {
     Cfg.set({ [k + 'Of']: m });
   },
   bans(m, p, by) { return m === 'messages.markAsPlayed' ? Cfg.v.noPlayed : m === 'messages.setActivity' ? this.type(p) : m === 'messages.markAsRead' ? this.read(p) && String(by) !== '1' : m === 'messages.markReactionsAsRead' && this.read(p); },
+  stat: url => /\/method\/(?:statEvents\.\w+|stats\.track\w+)/.test(url),
   // null — пропустить как есть, { stop } — не отправлять, { body } — отправить изменённое
   cut(url, body) {
     // аналитика: ВК ждёт в ответе список непринятых событий
-    if (Cfg.v.noStat && /\/method\/(?:statEvents\.\w+|stats\.track\w+)/.test(url)) return { stop: true, answer: '{"response":{"failed_ids":[]}}' };
+    if (Cfg.v.noStat && this.stat(url)) return { stop: true, answer: '{"response":{"failed_ids":[]}}' };
+    // связки ВК собирает из чего угодно, поэтому выходим рано только когда нечего придерживать
     if (!Cfg.v.noRead && !Cfg.v.noType && !Cfg.v.noPlayed && !Object.keys(Cfg.v.readOf).length && !Object.keys(Cfg.v.typeOf).length) return null;
     const m = /\/method\/([\w.]+)/.exec(url);
     if (!m) return null;
@@ -118,6 +120,8 @@ const Quiet = {
 const Net = {
   isLp: url => /[?&]mode=\d+/.test(url) && /[?&]version=\d+/.test(url),
   isApi: url => /\/method\/(messages|execute|batch|users|groups|account|channels)\b/.test(url),
+  // короткий запрос разницы только обновляет ключ, список он не сбрасывает
+  light(b) { try { return /(?:^|,)credentials(?:,|$)/.test((b instanceof FormData ? b : new URLSearchParams(b)).get('extended_filters') || ''); } catch { return false; } },
   want(url) { return this.isLp(url) || this.isApi(url); },
   onJson(url, j, body, t) {
     if (!j || typeof j !== 'object') return;
@@ -128,15 +132,26 @@ const Net = {
       if (Array.isArray(j.updates)) this.push(() => lpOps(j.updates));
       return;
     }
-    const r = j.response;
-    if (!r) return;
+    const all = this.parts(url, j, body);
+    if (all.some(x => x.m === 'messages.deleteConversation' && [9, 29].includes(x.err))) List.flood();
+    const got = all.filter(x => x.r && typeof x.r === 'object');
+    if (!got.length) return;
     this.push(() => {
       const ops = [], names = [];
-      this.scan(r, ops, names, 0);
+      for (const x of got) this.scan(x.r, ops, names, 0);
       Store.addNames(names);
-      if (/\/method\/messages\.getHistory(\?|$)/.test(url)) this.gaps(r.items, ops);
+      for (const x of got) if (x.m === 'messages.getHistory') this.gaps(x.r.items);
       return ops;
     });
+  },
+  // Ответ по методам. batch.call — несколько запросов сразу: ответы лежат в responses, метод узнаём по id из тела запроса
+  parts(url, j, body) {
+    const m = (/\/method\/([\w.]+)/.exec(url) || [])[1], one = (m, r, e) => ({ m, r, err: num(e && e.error_code) });
+    if (!Array.isArray(j.responses)) return [one(m, j.response, j.error)];
+    let q = [];
+    try { q = typeof body === 'string' && body[0] === '{' ? JSON.parse(body).requests : (typeof body === 'string' ? new URLSearchParams(body) : body).get('requests'); if (typeof q === 'string') q = JSON.parse(q); } catch {}
+    const by = new Map(Array.isArray(q) ? q.map(x => [String(x.id), x.method]) : []);
+    return j.responses.filter(x => x && x.body).map(x => one(by.get(String(x.id)) || '', x.body.response, x.body.error));
   },
   // Разбор после того, как известен свой id: по нему определяется «моё»
   push(f) { Store.queue(() => { Store.apply(f()); }); },
@@ -152,13 +167,18 @@ const Net = {
       else { const m = fromApi(o); if (m) ops.push({ k: 'put', m }); }
       return;
     }
+    // разница после обрыва связи: что удалили, пока её не было. Свои чистки сюда не относятся
+    if (o.conversation && o.conversation.peer && Array.isArray(o.cmids_flags)) {
+      const p = num(o.conversation.peer.id);
+      if (p && !List.mine(p)) for (const x of o.cmids_flags) if (num(x.updated_flags) & 1) ops.push({ k: 'del', p, c: num(x.cmid), away: true });
+    }
     if (o.id && typeof o.first_name === 'string') names.push({ id: num(o.id), n: `${o.first_name} ${o.last_name || ''}`.trim(), ph: safeUrl(o.photo_50 || o.photo_100) });
     else if (o.id && typeof o.name === 'string' && ('screen_name' in o || 'is_closed' in o)) names.push({ id: -Math.abs(num(o.id)), n: o.name, ph: safeUrl(o.photo_50 || o.photo_100) });
     else if (o.peer && o.peer.id && o.chat_settings && o.chat_settings.title) names.push({ id: num(o.peer.id), n: o.chat_settings.title, ph: safeUrl(o.chat_settings.photo && (o.chat_settings.photo.photo_50 || o.chat_settings.photo.photo_100)) });
     for (const k in o) if (k !== 'attachments' && k !== 'reply_message' && k !== 'fwd_messages') this.scan(o[k], ops, names, lvl + 1);
   },
   // История приходит сплошным куском: сохранённого внутри нет — удалили, пока вкладка была закрыта
-  gaps(items, ops) {
+  gaps(items) {
     if (!Array.isArray(items) || items.length < 2) return;
     const p = num(items[0].peer_id), have = new Set(items.map(m => num(m.conversation_message_id)));
     if (!p || items.some(m => num(m.peer_id) !== p)) return;
@@ -181,7 +201,7 @@ const Net = {
       } catch (e) { console.warn('[VERDICT ВК]', e); }
       const t = performance.now();
       // пока удаляем чаты, ВК не сбрасывает список: запрос разницы ждёт конца удаления
-      const calm = List.run && /\/method\/messages\.getDiff(?:\?|$)/.test(String(input && input.url || input)) && List.calm(init && init.signal || input && input.signal);
+      const calm = List.run && /\/method\/messages\.getDiff(?:\?|$)/.test(String(input && input.url || input)) && !Net.light(init && init.body) && List.calm(init && init.signal || input && input.signal);
       const pr = calm ? calm.then(() => of.apply(this, args)) : of.apply(this, args);
       try {
         const url = String(input && input.url || input);
@@ -189,6 +209,8 @@ const Net = {
       } catch {}
       return pr;
     };
+    const N = W.navigator, sb = N.sendBeacon;
+    if (sb) N.sendBeacon = function (url) { return Cfg.v.noStat && Quiet.stat(String(url)) || sb.apply(N, arguments); };
     const X = W.XMLHttpRequest.prototype, oo = X.open, os = X.send, urls = new WeakMap();
     X.open = function (m, url) { urls.set(this, String(url)); return oo.apply(this, arguments); };
     X.send = function () {

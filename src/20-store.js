@@ -200,7 +200,7 @@ const Store = {
     if (!Cfg.v.keep) return;
     const tx = this.db.transaction('msgs', 'readwrite'), fin = done(tx);
     const r = tx.objectStore('msgs').index('t').openCursor(IDBKeyRange.upperBound(Date.now() - Cfg.v.keep * 864e5));
-    r.onsuccess = () => { const c = r.result; if (!c) return; if (!c.value.d && !c.value.e) c.delete(); c.continue(); };
+    r.onsuccess = () => { const c = r.result; if (!c) return; if (c.value.dw === 'self' || !c.value.d && !c.value.e) c.delete(); c.continue(); };
     await fin;
     this.me = null;
   },

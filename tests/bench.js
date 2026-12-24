@@ -1,10 +1,10 @@
 // Проверки. node tests/bench.js <папка для снимков>, что нужно для запуска — в tests/stand.js
-const { chromium } = require('playwright'), { open, png, P, ME } = require('./stand');
+const { [process.env.BROWSER || 'chromium']: browser } = require('playwright'), { open, png, P, ME } = require('./stand');
 const OUT = process.argv[2] || '.';
 let bad = 0;
 const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === undefined ? '' : JSON.stringify(x)); if (!v) bad++; };
 (async () => {
-  const b = await chromium.launch();
+  const b = await browser.launch();
   await Promise.all([true, false].filter(f => !process.env.VIEW || (process.env.VIEW === 'flat') === f).map(async flat => {
     const tag = flat ? 'flat' : 'bubble', { ctx, p, push, sent, store, errs, go } = await open(b, { flat });
     const drop = c => { store.splice(store.findIndex(m => m.conversation_message_id === c), 1); };
@@ -200,6 +200,21 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     const st = m => p.evaluate(async m => (await fetch('https://api.vk.com/method/' + m, { method: 'POST', body: new URLSearchParams({ events: '[]' }) })).json(), m), n1 = sent.length;
     q = [await st('statEvents.addWeb'), await st('stats.trackEvents')]; ok(tag + ': аналитика не уходит, ответ верный', sent.length === n1 && q.every(x => Array.isArray(x.response.failed_ids)), q);
     await st('stats.get'); ok(tag + ': статистика сообществ работает', sent.at(-1)[0] === 'stats.get'); await p.keyboard.press('Alt+KeyV'); await p.click('nav >> text=Настройки'); await p.click('.opt:has-text("аналитики")'); await st('statEvents.addWeb'); ok(tag + ': аналитику можно вернуть', sent.at(-1)[0] === 'statEvents.addWeb'); await p.click('.opt:has-text("аналитики")'); await p.keyboard.press('Alt+KeyV');
+    // связка запросов: сообщение из неё сохраняется, удалённое без нас отмечается
+    await p.evaluate(() => { window.batch = (r, m) => fetch('https://api.vk.com/method/batch.call?v=1', { method: 'POST', body: JSON.stringify({ requests: [{ id: 'a', method: m, params: {} }], test: r }) }); });
+    const old = Math.floor(Date.now() / 1000) - 60;
+    await p.evaluate(r => batch(r, 'messages.getDiffContent'), { response: { items: [{ id: 1, conversation_message_id: 900, peer_id: P + 1, from_id: 202, date: old, text: 'Пришло в связке', attachments: [], out: 0 }] } }); await p.waitForTimeout(400);
+    await p.evaluate(r => batch(r, 'messages.getDiff'), { response: { items: [{ conversation: { peer: { id: P + 1, type: 'chat' } }, cmids_flags: [{ cmid: 900, updated_flags: 1 }] }] } }); await p.waitForTimeout(500);
+    await p.keyboard.press('Alt+KeyV'); await p.waitForSelector('.box:not([hidden])'); await p.click('nav >> text=Журнал'); await p.click('.box >> text="Все"'); await p.waitForTimeout(500);
+    ok(tag + ': удалённое из связки в журнале', (await txt('.row')).some(x => x.includes('Пришло в связке')), await txt('.row')); await p.click('.box >> text="Этот чат"'); await p.keyboard.press('Alt+KeyV'); await p.waitForTimeout(300);
+    // ВК просит не частить: пауза и снова; меню добавляет к выбору, значок при удалении заблокирован
+    await p.evaluate(() => fill(12)); await p.click('button.vks-sort'); await p.waitForSelector('.vks-row[data-p="1005"]'); await p.waitForTimeout(400); await p.click('.vks-row[data-p="1001"]');
+    await p.click('.vks-row[data-p="1002"]', { button: 'right' }); await p.click('.menu >> text=Выбрать чаты'); q = await pick(); ok(tag + ': меню добавляет к выбору', q === 'Выбрано 2', q);
+    await p.click('.vks-words >> text=Беседы'); await p.waitForTimeout(300); q = await pick(); ok(tag + ': видно, сколько скрыто отбором', q === 'Выбрано 2, скрыто 2', q); await p.click('.vks-words >> text=Все'); await p.waitForTimeout(300);
+    await p.evaluate(() => { window.failPeer = 1001; window.floodPeer = 1001; }); await p.click('.vks-pick >> text=Удалить'); await p.click('.pop >> text=Удалить >> nth=-1'); await p.waitForTimeout(250);
+    ok(tag + ': значок выбора при удалении не мешает', await p.$eval('button.vks-sort', e => e.disabled)); await p.waitForTimeout(1500); q = await p.evaluate(() => [vkState.convos.has(1001), vkState.convos.has(1002), document.querySelector('.vks-pick').textContent]);
+    ok(tag + ': на просьбу подождать удаление ждёт', q[0] && q[1] && q[2].startsWith('Удалено 0') && q[2].includes('Остановить'), q); await p.evaluate(() => { window.failPeer = 0; window.floodPeer = 0; }); await p.click('.vks-pick >> text=Остановить'); await p.waitForTimeout(700); q = await pick(); ok(tag + ': остановка сразу возвращает отметки', q === 'Выбрано 2', q); await p.click('.vks-row[data-p="1002"]');
+    await p.click('.vks-row[data-p="1001"]'); await p.keyboard.press('Escape'); await p.waitForTimeout(500); ok(tag + ': Esc закрывает пустой выбор', !(await p.$('.vks-pick'))); await p.evaluate(() => { for (const k of [...vkState.convos.keys()]) if (k >= 1000 && k < 2000) vkState.convos.delete(k); poke(); delete window.acts; }); await p.waitForTimeout(300);
     // места хватает — меню остаётся у курсора
     q = await p.$eval('.ConvoListItem[data-peer-id="201"]', e => { const r = e.getBoundingClientRect(); return [r.left + 80, r.top + 20]; });
     await p.setViewportSize({ width: 1500, height: 950 }); await p.mouse.click(...q, { button: 'right' }); await p.waitForSelector('.vks-mi'); await p.waitForTimeout(700);

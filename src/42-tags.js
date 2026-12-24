@@ -60,7 +60,7 @@ const Tags = {
     const quiet = (k, i, n) => [i, n, () => Quiet.flip(k, p), () => !!Quiet[k](p)];
     return [
       List.router() ? ['card', 'Открыть профиль чата', () => List.panel(p)] : null,
-      who < 2e9 ? ['user', 'Открыть профиль VK', () => List.profile(who)] : null,
+      who < 2e9 && List.screen(who) ? ['user', 'Открыть профиль VK', () => List.profile(who)] : null,
       null, ...(who === p ? [quiet('type', 'nopen', 'Неписалка'), quiet('read', 'eye', 'Нечиталка')] : []),
       0,
       ['tag', this.of(who) ? 'Изменить тег' : 'Поставить тег', () => setTimeout(() => this.edit(who, x, y), 0)],
@@ -113,14 +113,16 @@ const Tags = {
     };
     fit();
   },
-  show(box, x, y) {
+  // by — кнопка, которая сама открывает и закрывает своё окно
+  show(box, x, y, by) {
     this.close();
     this.from = Panel.root.activeElement || D.activeElement;
     Panel.root.append(this.box = box);
     const r = box.getBoundingClientRect();
     box.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
     box.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
-    this.away = e => { if (!e.composedPath().includes(box)) this.close(); };
+    this.by = by;
+    this.away = e => { const w = e.composedPath(); if (!w.includes(box) && !w.includes(by)) this.close(); };
     D.addEventListener('pointerdown', this.away, true);
   },
   // Своё меню: в нашем списке и в самом чате меню ВК нет
@@ -136,18 +138,19 @@ const Tags = {
     this.box.firstChild.focus({ preventScroll: true });
   },
   // Окно сначала гаснет, потом уходит; фокус возвращаем туда, откуда открыли
-  close(now) { const b = this.box; if (!b) return; const had = b.contains(Panel.root.activeElement); this.box = null; b.inert = true; if (had && this.from && this.from.isConnected) this.from.focus({ preventScroll: true }); D.removeEventListener('pointerdown', this.away, true); now ? b.remove() : move(b, [{ opacity: 1 }, { opacity: 0, transform: 'translateY(4px)' }], 120).then(() => b.remove()); },
+  close(now) { const b = this.box; if (!b) return; const had = b.contains(Panel.root.activeElement); this.box = null; this.shut = Date.now(); for (const c of b.children) c.inert = true; if (had && this.from && this.from.isConnected) this.from.focus({ preventScroll: true }); D.removeEventListener('pointerdown', this.away, true); now ? b.remove() : move(b, [{ opacity: 1 }, { opacity: 0, transform: 'translateY(4px)' }], 120).then(() => b.remove()); },
   edit(p, x, y) {
     const cur = this.of(p), all = this.used().filter(n => !cur || n !== cur.n);
-    let c = cur ? cur.c : TAG_COLORS[Object.keys(Cfg.v.tags).length % TAG_COLORS.length];
-    const inp = h('input', { class: 'inp', maxlength: '24', placeholder: 'Тег', 'aria-label': 'Тег', value: cur ? cur.n : '' });
-    const own = h('input', { type: 'color', 'aria-label': 'Свой цвет', title: 'Свой цвет', oninput: () => pick(own.value) });
-    const dots = h('div', { class: 'dots' }, TAG_COLORS.map((k, i) => h('button', { type: 'button', class: 'dot', 'aria-label': 'Цвет ' + (i + 1), css: { background: k }, onclick: () => { pick(k); inp.focus(); } })), own);
+    // цвет не выбирали — тег с таким именем сохраняет свой
+    let picked = !!cur, c = cur ? cur.c : TAG_COLORS[Object.keys(Cfg.v.tags).length % TAG_COLORS.length];
+    const inp = h('input', { class: 'inp', maxlength: '24', placeholder: 'Тег', 'aria-label': 'Тег', value: cur ? cur.n : '', oninput: () => { const k = Cfg.v.tags[norm(inp.value)]; if (k && !picked) pick(k); } });
+    const own = h('input', { type: 'color', 'aria-label': 'Свой цвет', title: 'Свой цвет', oninput: () => { picked = true; pick(own.value); } });
+    const dots = h('div', { class: 'dots' }, TAG_COLORS.map((k, i) => h('button', { type: 'button', class: 'dot', 'aria-label': 'Цвет ' + (i + 1), css: { background: k }, onclick: () => { picked = true; pick(k); inp.focus(); } })), own);
     const pick = k => { c = k; own.value = k; own.classList.toggle('none', TAG_COLORS.includes(k)); inp.style.color = k; for (const b of dots.querySelectorAll('.dot')) b.setAttribute('aria-pressed', String(TAG_COLORS[[...dots.children].indexOf(b)] === k)); };
     const save = () => { const n = norm(inp.value); this.set(p, n, c); this.close(); };
     const box = h('form', { class: 'pop', 'aria-label': 'Тег', onsubmit: e => { e.preventDefault(); save(); } },
       h('b', {}, List.title(p)), inp, dots,
-      all.length ? h('div', { class: 'words' }, all.map(n => h('button', { type: 'button', css: { color: Cfg.v.tags[n] }, onclick: () => { this.set(p, n, Cfg.v.tags[n]); this.close(); } }, n))) : null,
+      all.length ? h('div', { class: 'words' }, all.map(n => h('button', { type: 'button', css: { color: `color-mix(in srgb, ${Cfg.v.tags[n]} 65%, var(--tx))` }, onclick: () => { this.set(p, n, Cfg.v.tags[n]); this.close(); } }, n))) : null,
       h('div', { class: 'line' }, h('button', { class: 'btn main' }, 'Сохранить'), cur ? h('button', { type: 'button', class: 'btn', onclick: () => { this.set(p, ''); this.close(); } }, 'Убрать') : null));
     this.show(box, x, y);
     pick(c);
@@ -157,5 +160,5 @@ const Tags = {
 const TOGGLE_CSS = `
 .vks-tg { position: relative; flex: none; width: 28px; height: 16px; margin-left: auto; border-radius: 8px; background: color-mix(in srgb, currentColor 25%, transparent); transition: background-color .15s; }
 .vks-tg::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: translate .15s; }
-[aria-checked="true"] > .vks-tg { background: var(--vkui--color_background_accent_themed, #5181b8); } [aria-checked="true"] > .vks-tg::after { translate: 12px; }
+[aria-checked="true"] > .vks-tg { background: var(--vkui--color_background_accent, #5181b8); } [aria-checked="true"] > .vks-tg::after { translate: 12px; }
 `;

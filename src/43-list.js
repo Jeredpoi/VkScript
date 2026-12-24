@@ -20,11 +20,15 @@ const List = {
     if (!this.rt) { const el = D.querySelector('.ConvoList'); this.rt = el && climb(el, p => p.value && p.value.router && typeof p.value.router.push === 'function' && p.value.router, 400); }
     return this.rt;
   },
-  screen(p) { const s = this.state(), x = s && s.peers && s.peers.get(p); return x && x.screenName || (p < 0 ? 'club' + -p : 'id' + p); },
+  // у контакта из телефонной книги номер не равен номеру страницы
+  screen(p) { const s = this.state(), x = s && s.peers && s.peers.get(p); if (x && x.kind === 'Contact') return x.userId ? 'id' + x.userId : ''; return x && x.screenName || (p < 0 ? 'club' + -p : 'id' + p); },
   panel(p) { const r = this.router(); r && r.push({ kind: 'PeerPanel', peerId: p, screenName: p < 2e9 ? this.screen(p) : undefined }); },
   profile(p) { const r = this.router(); r ? r.push({ kind: 'ScreenNameProxyRoute', screenName: this.screen(p) }) : W.open('/' + this.screen(p)); },
   // ВК умеет держать историю закрытых чатов и подгружать её заранее, но обычно это выключено
   warm() {
+    const f0 = this.st && this.st.featureFlags;
+    // при массовых изменениях ВК перезагружает страницу; с этим флагом он обновляет данные на месте. Нужен в каждой вкладке
+    if (f0 && !f0.vkm_hard_state_resync) try { f0.vkm_hard_state_resync = true; } catch {}
     if (this.hot || !Cfg.v.fast) return;
     const s = this.state(), fl = s && this.st.featureFlags;
     if (!s || !fl || s.convos.size < 3) return;
@@ -60,15 +64,18 @@ const List = {
     return new Promise(done => {
       const r = this.resets(), t0 = Date.now(), end = ok => { clearInterval(t); done(ok); };
       let lost = 0;
+      const s = this.state();
+      // чата или человека в хранилище нет — ВК промолчит, ждать нечего
+      if (!s.convos.has(p) || s.peers && !s.peers.has(p)) return setTimeout(done, 1500, null);
       // после сброса ВК ответа уже не отдаст: null — неизвестно, вышло или нет
       const t = setInterval(() => {
         if (!lost && this.resets() !== r) lost = Date.now();
-        if (lost && Date.now() - lost > 2000) end(null); else if (Date.now() - t0 > 40000) end(false);
+        if (lost && Date.now() - lost > 2000) end(null); else if (Date.now() - t0 > 40000) end(null);
       }, 250);
-      this.st.dispatch({ type: 'UserChangedConvo', peerId: p, userAction, uiCallback: ok => end(ok !== false) });
+      this.st.dispatch({ type: 'UserChangedConvo', peerId: p, userAction, uiCallback: ok => end(ok !== false ? true : Date.now() - t0 > 19000 ? null : false) });
     });
   },
-  choose(p) { this.sel = new Set(p ? [p] : []); this.y = -1; this.sync(); this.load(Infinity); },
+  choose(p) { if (this.sel) { if (p && !this.queued(p)) this.sel.add(p); this.sync(); return; } this.sel = new Set(p ? [p] : []); this.y = -1; this.sync(); this.load(Infinity); },
   // stay — вернуть список ВК на том же месте
   unchoose() { this.sel = null; this.run = null; this.every = null; this.stay = true; this.sync(); this.stay = false; },
   going: new Set(), kids: new Map(), stay: false, need: 0, loading: null, every: null, from: 0, y: -1, want: 0, knownAt: 0, back: false, hold: null, shown: [], r0: null,
@@ -107,6 +114,12 @@ const List = {
       setTimeout(() => { this.load(Infinity); Panel.toast(`Страница обновилась. Не удалено: ${q.ids.length}`); }, 0);
     } catch {}
   },
+  // чат чистим мы сами
+  mine(p) { return this.queued(p) || this.going.has(p) || !!this.gone[p]; },
+  // ВК просит не частить: очередь ждёт, а если просит снова и снова — останавливаемся
+  flood() { const r = this.run; if (!r) return; r.hot = Date.now(); Log.add('просит подождать'); },
+  // остановили — невыполненное снова отмечено
+  halt() { const r = this.run; if (!r) return; this.run = null; if (this.sel) for (const id of [...r.left]) if (!r.busy.has(id)) { this.sel.add(id); r.left.delete(id); } this.sync(); },
   queued(id) { return !!this.run && this.run.left.has(id); },
   calm(signal) {
     const run = this.run;
@@ -114,7 +127,7 @@ const List = {
     return new Promise((go, no) => {
       const t = setInterval(() => {
         if (signal && signal.aborted) { clearInterval(t); no(new DOMException('Aborted', 'AbortError')); }
-        else if (this.run !== run || Date.now() - run.t > 120000) { clearInterval(t); go(); }
+        else if (this.run !== run || Date.now() - run.last > 60000 || Date.now() - run.t > 9e5) { clearInterval(t); go(); }
       }, 100);
     });
   },
@@ -122,11 +135,9 @@ const List = {
     for (const id of ids) this.sel && this.sel.delete(id);
     // удаление уже идёт — добавляем в ту же очередь
     if (this.run) { for (const id of ids) if (!this.run.left.has(id)) { this.run.left.add(id); this.run.n++; } this.keep(this.run.left); this.sync(); return; }
-    const run = this.run = { t: Date.now(), i: 0, n: ids.length, left: new Set(ids) }, busy = new Map(), nap = ms => new Promise(k => setTimeout(k, ms));
-    // при массовых изменениях ВК перезагружает страницу; этим флагом он обновляет данные на месте
-    const fl = this.st.featureFlags, old = fl && fl.vkm_hard_state_resync;
-    try { if (fl) fl.vkm_hard_state_resync = true; } catch {}
-    let bad = 0, done = 0, gap = 200, resets = this.resets();
+    const busy = new Map(), run = this.run = { t: Date.now(), last: Date.now(), hot: 0, busy, i: 0, n: ids.length, left: new Set(ids) }, nap = ms => new Promise(k => setTimeout(k, ms));
+    const tries = new Map();
+    let bad = 0, done = 0, waits = 0, gap = 200, resets = this.resets();
     Log.add('удаление', ids.length);
     this.keep(run.left);
     const one = async id => {
@@ -138,8 +149,12 @@ const List = {
       Log.add('удалён', ok, ms);
       // долго отвечает — ВК просит не частить
       gap = ms > 1800 ? Math.min(1500, gap + 80) : Math.max(200, gap - 10);
+      run.last = Date.now();
       // ответ потерялся при сбросе: строку не возвращаем, чат проверим ещё раз
-      if (ok === null) return;
+      const n = (tries.get(id) || 0) + 1;
+      if (ok === null && n < 6) { tries.set(id, n); return; }
+      // код ошибки приходит чуть позже отказа
+      if (!ok) { await nap(80); if (run.hot >= t) { this.going.delete(id); this.plan(); return; } }
       if (ok) { done++; if (last) this.gone[id] = num(last.cmid); } else { bad++; this.sel && this.sel.add(id); }
       this.going.delete(id); run.left.delete(id); run.i++;
       if (this.run === run) this.keep(run.left);
@@ -149,6 +164,12 @@ const List = {
     while (this.run === run && run.left.size) {
       const wait = [...run.left].filter(id => !busy.has(id));
       if (!wait.length || busy.size >= 5) { await Promise.race(busy.values()); continue; }
+      if (run.hot) {
+        if (++waits > 3) { this.halt(); break; }
+        await Promise.all(busy.values());
+        for (const t = Date.now(); this.run === run && Date.now() - t < (this.pause || 30000);) { run.last = Date.now(); await nap(200); }
+        run.hot = 0; gap = 1000; continue;
+      }
       // после сброса сбавляем темп
       if (this.resets() !== resets) { resets = this.resets(); gap = Math.min(1500, gap * 2); this.load(Infinity); }
       const s = this.state();
@@ -158,16 +179,14 @@ const List = {
       await nap(gap);
     }
     await Promise.all(busy.values());
-    // остановили — невыполненное снова отмечено
     if (this.sel) for (const id of run.left) this.sel.add(id);
     this.keep(null);
     Log.add('удаление кончилось', done, bad);
-    setTimeout(() => { try { if (fl && !this.run) fl.vkm_hard_state_resync = old; } catch {} }, 30000);
     // выбор остаётся открытым: место в списке не теряется, можно чистить дальше
     if (this.run === run) this.run = null;
     for (const id of ids) this.going.delete(id);
     this.sync();
-    Panel.toast(`Удалено: ${done}` + (bad ? `, не получилось: ${bad}` : ''));
+    Panel.toast(`Удалено: ${done}` + (waits > 3 ? '. ВК просит подождать, остальные отмечены' : '') + (bad ? `, не получилось: ${bad}` : ''));
   },
   async until(f, ms) { for (const t = Date.now(); Date.now() - t < ms;) { if (f()) return true; await new Promise(k => setTimeout(k, 60)); } return f(); },
   // Чаты догружает сам ВК своей же командой, по 20 за раз
@@ -199,7 +218,7 @@ const List = {
     const out = [];
     for (const v of s.convos.values()) {
       const k = KINDS[v.kind], id = num(v.peerId), fl = num(v.peerFlags);
-      if (!k || !id || fl & 1 << 23 || this.going.has(id)) continue;
+      if (!k || !id || v.spaceId || fl & 1 << 23 || this.going.has(id)) continue;
       const m = this.last(v);
       if (!m || num(m.cmid) <= num(this.gone[id])) continue;
       out.push({ id, k, m, un: num(v.unreadCount), mk: !!(fl & 1 << 20), maj: num(v.majorSortId), min: num(v.minorSortId), n: this.title(id), tag: Tags.of(id), wait: k !== 'club' && m.kind === 'Normal' && !m.isOut && id !== Store.uid });
@@ -241,7 +260,8 @@ const List = {
       if (this.bar) this.bar.remove();
       (this.box && this.box.isConnected ? this.box : items).before(this.bar = bar);
     }
-    this.tools(sel, run, full);
+    const see = new Set(rows.map(r => r.id));
+    this.tools(sel, run, full, sel ? [...sel].filter(id => s.convos.has(id) && !see.has(id)).length : 0);
     if (!this.f && !Cfg.v.sort && !sel) { this.off(); return; }
     const now = peerNow();
     const say = r => { const m = r.m, w = r.k === 'chat' && !m.isOut && m.authorId ? this.title(num(m.authorId)).split(' ')[0] + ': ' : m.isOut ? 'Вы: ' : ''; return m.kind !== 'Normal' ? '' : w + (Array.from(this.text(m).replace(/\s+/g, ' ')).slice(0, 120).join('') || 'Вложение'); };
@@ -270,11 +290,11 @@ const List = {
     if (fade) { this.box.scrollTop = 0; move(this.box, [{ opacity: 0 }, { opacity: 1 }]); }
   },
   // Полоса живёт постоянно, меняются только отметки — иначе плавно не сделать
-  tools(sel, run, full) {
+  tools(sel, run, full, hid) {
     const bar = this.bar, at = (el, k, v) => { if (el && el.getAttribute(k) !== v) el.setAttribute(k, v); };
     for (const b of bar.querySelectorAll('.vks-words button')) at(b, 'aria-pressed', String(b.dataset.k === this.f));
     const c = bar.querySelector('.vks-sel'), o = bar.querySelector('.vks-ord');
-    if (c) { c.classList.toggle('vks-on', !!sel); at(c, 'aria-pressed', String(!!sel)); }
+    if (c) { c.disabled = !!run; c.classList.toggle('vks-on', !!sel); at(c, 'aria-pressed', String(!!sel)); }
     o.classList.toggle('vks-on', !!Cfg.v.sort); o.querySelector('select').value = Cfg.v.sort;
     let t = bar.querySelector('.vks-pick:not([data-bye])');
     if (!sel) { if (t) this.bye(t); return; }
@@ -283,12 +303,12 @@ const List = {
     if (t.dataset.m !== mode) {
       const btn = (n, f, x) => h('button', { type: 'button', onclick: f, ...x }, n);
       t.dataset.m = mode;
-      t.replaceChildren(h('span'), ...(run ? [mode === 'more' ? btn('', e => this.ask(e), { class: 'vks-red vks-more' }) : null, btn('Остановить', () => { this.run = null; this.sync(); })].filter(Boolean) : [
+      t.replaceChildren(h('span'), ...(run ? [mode === 'more' ? btn('', e => this.ask(e), { class: 'vks-red vks-more' }) : null, btn('Остановить', () => this.halt())].filter(Boolean) : [
         btn('Все', () => { const a = this.pick(this.rows(this.state())).filter(r => !r.maj && r.id !== Store.uid && !this.queued(r.id)), f = a.length && a.every(r => this.sel.has(r.id)); this.every = !f && this.loading ? new Set(a.map(r => r.id)) : null; for (const r of a) f ? this.sel.delete(r.id) : this.sel.add(r.id); this.sync(); }, { class: 'vks-all', title: 'Кроме закреплённых и Избранного' }),
         btn('Удалить', e => this.ask(e), { class: 'vks-red' }), btn('Отмена', () => this.unchoose(), { class: 'vks-end' })]));
     }
     const put = (el, v) => { if (el.textContent !== v) el.textContent = v; };
-    put(t.firstChild, run ? (sel.size ? '' : 'Удалено ') + `${run.i} из ${run.n}` : `Выбрано ${sel.size}` + (this.loading ? `, загружено ${this.state().convos.size}…` : ''));
+    put(t.firstChild, run ? (sel.size ? '' : 'Удалено ') + `${run.i} из ${run.n}` : `Выбрано ${sel.size}` + (this.loading ? `, загружено ${this.state().convos.size}…` : hid ? `, скрыто ${hid}` : ''));
     if (mode === 'more') put(t.querySelector('.vks-more'), `Удалить ещё ${sel.size}`);
     if (!run) { put(t.querySelector('.vks-all'), full ? 'Снять' : 'Все'); t.querySelector('.vks-red').disabled = !sel.size; put(t.querySelector('.vks-end'), sel.size ? 'Отмена' : 'Готово'); }
   },
@@ -298,6 +318,8 @@ const List = {
   },
   row(r) {
     return h('a', { class: 'vks-row', href: this.href(r.id), 'data-p': String(r.id), onclick: e => {
+      // второй щелчок по кнопке закрывшегося окна
+      if (e.detail > 1 && Date.now() - Tags.shut < 500) { e.preventDefault(); return; }
       if (this.sel) { e.preventDefault(); if (!this.queued(r.id)) this.flipSel(r.id, e.shiftKey); return; }
       if (e.ctrlKey || e.metaKey || e.shiftKey) return;
       e.preventDefault(); this.open(r.id);
@@ -332,7 +354,7 @@ const List = {
     const ph = this.photo(r.id), t = num(r.m.sentAt), time = t ? sameDay(t, Date.now()) ? hm(t) : dm(t) : '', sig = JSON.stringify([r.n, r.un, r.mk, text, time, r.tag, ph]);
     if (el._s === sig) return;
     el._s = sig;
-    const letter = () => h('span', { class: 'vks-av' }, (Array.from(r.n)[0] || '').toUpperCase());
+    const letter = () => h('span', { class: 'vks-av BasicAvatar__noImg BasicAvatar__noImg--color-' + Math.abs(r.id % 6) }, (Array.from(r.n)[0] || '').toUpperCase());
     // картинку оставляем прежнюю, иначе она мигнёт
     const av = ph && el._ph === ph && el.firstChild ? el.firstChild : ph ? h('img', { class: 'vks-av', src: ph, alt: '', loading: 'lazy', onerror() { this.replaceWith(letter()); } }) : letter();
     el._ph = ph;
@@ -367,7 +389,7 @@ const List = {
   },
 };
 const LIST_CSS = `
-[data-vks-tag]::after { content: attr(data-vks-tag); display: inline-block; flex: 0 0 auto; margin-left: 6px; padding: 0 5px; border-radius: 4px; font: 500 11px/16px var(--vkui--font_family_base, sans-serif); white-space: nowrap; vertical-align: 1px;
+[data-vks-tag]::after { content: attr(data-vks-tag); display: inline-block; flex: 0 0 auto; margin-left: 6px; padding: 0 5px; border-radius: 4px; font: 500 11px/14px var(--vkui--font_family_base, sans-serif); white-space: nowrap; vertical-align: -3px;
   color: color-mix(in srgb, var(--vks-tc) 78%, var(--vkui--color_text_primary, #e1e3e6)); background: color-mix(in srgb, var(--vks-tc) 18%, transparent); }
 [data-vks-tag]::after { max-width: 96px; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
 [data-vks-adm]::before { content: '★'; margin-right: 4px; font: 11px/1 system-ui, sans-serif; }
@@ -375,13 +397,14 @@ const LIST_CSS = `
 .vks-mi[aria-checked] .ActionsMenuAction__title { flex: none; } .vks-mi[aria-checked="true"] .ActionsMenuAction__icon { color: var(--vkui--color_icon_accent); }
 .vks-mi .ActionsMenuAction__icon { color: var(--vkui--color_icon_secondary); }
 .ConvoList[data-vks-own] { position: relative; }
-.ConvoList[data-vks-own] .ConvoList__items { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.ConvoList[data-vks-own] .ConvoList__items { position: absolute; inset: 0; visibility: hidden; opacity: 0; pointer-events: none; }
 .vks-lb { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; padding: 2px 12px 4px 20px; font: 13px/18px var(--vkui--font_family_base, sans-serif); }
-.vks-words { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 14px; max-height: 98px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--vkui--color_icon_tertiary) transparent; }
+.vks-words { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 14px; max-height: 112px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--vkui--color_icon_tertiary) transparent; }
 .vks-tpl svg { display: block; }
-.vks-words button { flex: none; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vks-tc, var(--vkui--color_text_secondary)); }
-.vks-words button:hover { color: var(--vks-tc, var(--vkui--color_text_primary)); }
-.vks-words button[aria-pressed="true"] { color: var(--vks-tc, var(--vkui--color_text_primary)); box-shadow: inset 0 -2px 0 currentColor; }
+.vks-words button { flex: none; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vks-tx, var(--vkui--color_text_secondary)); }
+.vks-words button[style] { --vks-tx: color-mix(in srgb, var(--vks-tc) 65%, var(--vkui--color_text_primary)); }
+.vks-words button:hover { color: var(--vks-tx, var(--vkui--color_text_primary)); }
+.vks-words button[aria-pressed="true"] { color: var(--vks-tx, var(--vkui--color_text_primary)); box-shadow: inset 0 -2px 0 currentColor; }
 .vks-words button:focus-visible { outline: 2px solid var(--vkui--color_stroke_accent); outline-offset: -2px; }
 button.vks-sort { padding: 0; border: 0; background: none; cursor: pointer; }
 .vks-words button, .vks-pick button, .vks-sort { transition: color .15s, background-color .15s, box-shadow .15s, opacity .15s; }
@@ -389,7 +412,7 @@ button.vks-sort { padding: 0; border: 0; background: none; cursor: pointer; }
 .vks-pick button { padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vkui--color_text_secondary); } .vks-pick button:hover { color: var(--vkui--color_text_primary); } .vks-pick .vks-red { color: #e5736b; } .vks-pick button:disabled { opacity: .45; cursor: default; }
 .vks-row[aria-checked] { position: relative; user-select: none; } .vks-row[aria-checked]::before { content: ''; position: absolute; left: 44px; top: 38px; width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--vkui--color_icon_secondary); background: var(--vkui--color_background_content); transition: border .15s, background-color .15s, opacity .18s, scale .18s; }
 @starting-style { .vks-row[aria-checked]::before { opacity: 0; scale: .5; } }
-.vks-row[aria-checked="true"] { background: var(--vkui--color_transparent--active); } .vks-row[aria-checked="true"]::before { border: 5px solid var(--vkui--color_background_accent_themed); background: #fff; }
+.vks-row[aria-checked="true"] { background: var(--vkui--color_transparent--active); } .vks-row[aria-checked="true"]::before { border: 5px solid var(--vkui--color_background_accent); background: #fff; }
 .vks-sort { position: relative; flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--vkui--color_icon_secondary); }
 .vks-sort:hover { background: var(--vkui--color_transparent--hover); } .vks-sort.vks-on { color: var(--vkui--color_icon_accent); } .vks-sort:focus-within { outline: 2px solid var(--vkui--color_stroke_accent); }
 .vks-sort select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; } .vks-sort option { color: #111; background: #fff; }
@@ -397,9 +420,11 @@ button.vks-sort { padding: 0; border: 0; background: none; cursor: pointer; }
 .vks-row { display: grid; grid-template: 'a h' 20px 'a m' 20px / 48px minmax(0, 1fr); column-gap: 12px; align-content: center; height: 64px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; color: var(--vkui--color_text_primary); text-decoration: none !important; font: 13px/20px var(--vkui--font_family_base, sans-serif); }
 .vks-row { transition: background-color .15s; content-visibility: auto; contain-intrinsic-size: auto 64px; } .vks-row[data-q] { opacity: .5; } .vks-row[data-bye], .vks-pick[data-bye] { overflow: hidden; pointer-events: none; }
 .vks-row:hover { background: var(--vkui--color_transparent--hover); } .vks-row[aria-current] { background: var(--vkui--color_transparent--active); } .vks-row:focus-visible { outline: 2px solid var(--vkui--color_stroke_accent); outline-offset: -2px; }
-.vks-av { grid-area: a; align-self: center; width: 48px; height: 48px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; font-size: 18px; background: var(--vkui--color_background_secondary); color: var(--vkui--color_text_secondary); }
+.vks-av { grid-area: a; align-self: center; width: 48px; height: 48px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; font: 500 18px/1 var(--vkui--font_family_base, sans-serif); color: #fff; }
 .vks-l1, .vks-l2 { display: flex; align-items: center; gap: 8px; min-width: 0; } .vks-l1 { grid-area: h; } .vks-l2 { grid-area: m; color: var(--vkui--color_text_secondary); }
 .vks-nm { flex: 1; min-width: 0; display: flex; align-items: center; font-weight: 500; } .vks-nm > span, .vks-l2 > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .vks-l2 > span { flex: 1; }
+.vks-nm > span { flex: 0 1 auto; } .vks-nm [data-vks-tag]::after, .vks-nm[data-vks-tag]::after { flex: 0 1 auto; min-width: 24px; max-width: 72px; }
+.vks-sort:disabled { opacity: .45; cursor: default; }
 .vks-l1 time { font-size: 12px; color: var(--vkui--color_text_tertiary); }
 .vks-l2 i { flex: none; min-width: 18px; height: 18px; box-sizing: border-box; padding: 0 5px; border-radius: 9px; font: 500 12px/18px var(--vkui--font_family_base, sans-serif); text-align: center; color: var(--vkui--color_text_contrast_themed, #fff); background: var(--vkui--color_background_accent_themed); }
 .vks-none { margin: 40px 0; text-align: center; color: var(--vkui--color_text_secondary); font: 13px/18px var(--vkui--font_family_base, sans-serif); }

@@ -6,7 +6,7 @@ const Tpl = {
       const has = pan.querySelector(':scope > .vks-tpl'), wrap = pan.querySelector(':scope > .ConvoComposer__inputWrapper');
       if (!Cfg.v.tplOn || !wrap) { if (has) has.remove(); continue; }
       if (has) continue;
-      wrap.before(h('button', { type: 'button', class: 'ConvoComposer__button vks-tpl', title: 'Шаблоны', 'aria-label': 'Шаблоны', onclick: e => this.show(e.currentTarget) }, icon('tpl', 22)));
+      wrap.before(h('button', { type: 'button', class: 'ConvoComposer__button vks-tpl', title: 'Шаблоны', 'aria-label': 'Шаблоны', onclick: e => (Tags.box && Tags.by === e.currentTarget ? Tags.close() : this.show(e.currentTarget)) }, icon('tpl', 22)));
     }
   },
   field: b => b.parentNode.querySelector('.ComposerInput__input[contenteditable="true"]'),
@@ -20,7 +20,7 @@ const Tpl = {
     Tags.show(h('div', { class: 'pop tpl', role: 'dialog', 'aria-label': 'Шаблоны' },
       all.length ? h('div', { class: 'tpls' }, all.map(s => h('div', {}, h('button', { type: 'button', title: s, onclick: () => { Tags.close(); this.insert(el, s); } }, s.replace(/\s+/g, ' ')),
         h('button', { type: 'button', class: 'ic sm', title: 'Удалить', 'aria-label': 'Удалить шаблон', onclick: () => set(all.filter(x => x !== s), inp.value) }, icon('x', 12))))) : null,
-      inp, h('div', { class: 'line' }, h('button', { type: 'button', class: 'btn', onclick: add }, 'Добавить'))), 0, 0);
+      inp, h('div', { class: 'line' }, h('button', { type: 'button', class: 'btn', onclick: add }, 'Добавить'))), 0, 0, b);
     const r = b.getBoundingClientRect(), box = Tags.box, q = box.getBoundingClientRect();
     box.style.left = Math.max(8, Math.min(r.left, innerWidth - q.width - 8)) + 'px';
     box.style.top = Math.max(8, r.top - box.offsetHeight - 8) + 'px';
@@ -33,7 +33,8 @@ const Tpl = {
     if (!sel.rangeCount || !el.contains(sel.getRangeAt(0).commonAncestorContainer)) { sel.selectAllChildren(el); sel.collapseToEnd(); }
     const dt = new DataTransfer();
     dt.setData('text/plain', s);
-    if (el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))) D.execCommand('insertText', false, s);
+    // Firefox не знает clipboardData в новом событии, ему нужны data и dataType
+    if (el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, data: s, dataType: 'text/plain', bubbles: true, cancelable: true }))) D.execCommand('insertText', false, s);
   },
 };
 

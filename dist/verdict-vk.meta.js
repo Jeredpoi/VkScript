@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.8.2
+// @version      0.9
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -9,6 +9,7 @@
 // @updateURL    https://raw.githubusercontent.com/Jeredpoi/VkScript/HEAD/dist/verdict-vk.meta.js
 // @downloadURL  https://raw.githubusercontent.com/Jeredpoi/VkScript/HEAD/dist/verdict-vk.user.js
 // @grant        none
+// @inject-into  page
 // @run-at       document-start
 // @noframes
 // ==/UserScript==
