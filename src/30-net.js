@@ -1,0 +1,150 @@
+// ───── что приходит от ВК ─────
+// Только читаем копии ответов: своих запросов скрипт не шлёт и ответы не меняет
+const F_OUT = 2, F_DEL = 128, F_ALL = 131072;
+
+function bestPhoto(sizes, min) {
+  const s = (sizes || []).filter(x => safeUrl(x.url || x.src)).sort((a, b) => num(a.width) - num(b.width));
+  const hit = min ? s.find(x => num(x.width) >= min) || s[s.length - 1] : s[s.length - 1];
+  return hit ? hit.url || hit.src : '';
+}
+const vkLink = (t, o) => o && o.owner_id && o.id ? `${location.origin}/${t}${o.owner_id}_${o.id}` : '';
+const KIND = { ugc_sticker: 'sticker', video_message: 'video', short_video: 'video', clip: 'video', audio_message: 'voice', audiomsg: 'voice' };
+function att(a) {
+  const k = a && a.type, o = a && a[k] || {};
+  switch (k) {
+    case 'photo': return { k, s: bestPhoto(o.sizes, 320), u: bestPhoto(o.sizes) || safeUrl(o.orig_photo && o.orig_photo.url) || vkLink('photo', o) };
+    case 'sticker': case 'ugc_sticker': return { k: 'sticker', s: bestPhoto(o.images, 128) };
+    case 'graffiti': return { k, s: safeUrl(o.url) };
+    case 'video': case 'video_message': case 'short_video': return { k: 'video', n: o.title || '', s: bestPhoto(o.image, 320), u: vkLink('video', o), sec: num(o.duration) };
+    case 'audio_message': return { k: 'voice', u: safeUrl(o.link_mp3) || safeUrl(o.link_ogg), sec: num(o.duration), n: o.transcript || '' };
+    case 'doc': return { k, n: o.title || '', u: safeUrl(o.url) };
+    case 'audio': return { k, n: [o.artist, o.title].filter(Boolean).join(' — ') };
+    case 'link': return { k, n: o.title || o.url || '', u: safeUrl(o.url) };
+    case 'wall': return { k, n: String(o.text || '').slice(0, 120), u: (o.from_id || o.owner_id) && o.id ? `${location.origin}/wall${o.owner_id || o.from_id || o.to_id}_${o.id}` : '' };
+    case 'poll': return { k, n: o.question || '' };
+    default: return { k: KIND[k] || k || 'other' };
+  }
+}
+const brief = m => ({ a: num(m.from_id), x: String(m.text || ''), at: (m.attachments || []).map(att) });
+
+function fromApi(m) {
+  if (m.action || m.expire_ttl || m.is_expired || m.ttl) return null;
+  return {
+    ev: 'api', p: num(m.peer_id), c: num(m.conversation_message_id || m.cmid), a: num(m.from_id), t: num(m.date) * 1000,
+    x: String(m.text || ''), at: (m.attachments || []).map(att), q: 1, u: num(m.update_time), o: !!m.out || num(m.from_id) === Store.uid,
+    ...(m.reply_message ? { r: brief(m.reply_message) } : {}),
+    ...(m.fwd_messages && m.fwd_messages.length ? { fw: m.fwd_messages.slice(0, 20).map(brief) } : {}),
+    ...(m.is_cropped ? { crop: true } : {}),
+  };
+}
+// [тип, cmid, флаги, (minorId у 10004), peer, время, текст, доп., вложения, random_id, message_id, правка]
+function fromLp(u) {
+  const s = u[0] === 10004 ? 4 : 3;
+  const p = num(u[s]), c = num(u[1]), fl = num(u[2]), ex = u[s + 3] || {}, a = u[s + 4] || {};
+  if (!p || !c || typeof u[s + 2] !== 'string') return null; // короткая запись: уже удалено
+  if (ex.source_act || ex.expire_ttl || ex.ttl || ex.is_expired) return null;
+  const out = !!(fl & F_OUT);
+  let at = [], q = 0;
+  try { if (a.attachments) { at = JSON.parse(a.attachments).map(att); q = 1; } } catch {}
+  const n = [];
+  for (let i = 1; a[`attach${i}_type`]; i++) {
+    const kd = a[`attach${i}_kind`], k0 = kd === 'audiomsg' || kd === 'graffiti' ? kd : a[`attach${i}_type`], k = KIND[k0] || k0, id = String(a['attach' + i] || '');
+    n.push(k === 'photo' || k === 'video' || k === 'wall' ? { k, u: /^-?\d+_\d+/.test(id) ? `${location.origin}/${k}${id.match(/^-?\d+_\d+/)[0]}` : '' } : { k });
+  }
+  if (at.length < n.length) { at = n; q = 0; }
+  if (!n.length && !at.length) q = 1;
+  let rc = 0;
+  try { if (a.reply) rc = num(JSON.parse(a.reply).conversation_message_id); } catch {}
+  return {
+    ...(rc ? { rc } : {}),
+    ev: u[0] === 10005 ? 'edit' : u[0] === 10018 ? 'upd' : 'new',
+    p, c, a: num(ex.from) || (out ? Store.uid : p < 2e9 ? p : 0), t: num(u[s + 1]) * 1000, x: unesc(u[s + 2]), at, q, u: num(u[s + 7]), o: out,
+  };
+}
+function lpOps(list) {
+  const ops = [];
+  for (const u of list) {
+    if (!Array.isArray(u)) continue;
+    const c = num(u[1]), fl = num(u[2]), p = num(u[3]);
+    if (u[0] === 10002 && fl & F_DEL && p) ops.push({ k: 'del', p, c, self: !(fl & F_ALL) });
+    else if (u[0] === 10003) { if (fl & F_DEL && p) ops.push({ k: 'back', p, c }); }
+    else if (u[0] === 10004 || u[0] === 10005 || u[0] === 10018) { const m = fromLp(u); if (m) ops.push({ k: 'put', m }); }
+  }
+  return ops;
+}
+
+const Net = {
+  isLp: url => /[?&]mode=\d+/.test(url) && /[?&]version=\d+/.test(url),
+  isApi: url => /\/method\/(messages|execute|users|groups|account|channels)\b/.test(url),
+  want(url) { return this.isLp(url) || this.isApi(url); },
+  onJson(url, j) {
+    if (!j || typeof j !== 'object') return;
+    if (this.isLp(url)) {
+      const id = /im(\d{1,12})(?:\?|$)/.exec(url);
+      if (id) Store.start(num(id[1]));
+      if (Array.isArray(j.updates)) this.push(() => lpOps(j.updates));
+      return;
+    }
+    const r = j.response;
+    if (!r) return;
+    this.push(() => {
+      const ops = [], names = [];
+      this.scan(r, ops, names, 0);
+      Store.addNames(names);
+      if (/\/method\/messages\.getHistory(\?|$)/.test(url)) this.gaps(r.items, ops);
+      return ops;
+    });
+  },
+  // Разбор после того, как известен свой id: по нему определяется «моё»
+  push(f) { Store.queue(() => { Store.apply(f()); }); },
+  scan(o, ops, names, lvl) {
+    if (!o || typeof o !== 'object' || lvl > 9) return;
+    if (Array.isArray(o)) {
+      if (Array.isArray(o[0]) && typeof o[0][0] === 'number') { ops.push(...lpOps(o.filter(u => u[0] === 10002))); return; }
+      for (const x of o) this.scan(x, ops, names, lvl + 1);
+      return;
+    }
+    if (typeof o.text === 'string' && o.peer_id && o.from_id && o.date && (o.conversation_message_id || o.cmid)) {
+      if (o.deleted) ops.push({ k: 'del', p: num(o.peer_id), c: num(o.conversation_message_id || o.cmid), away: true });
+      else { const m = fromApi(o); if (m) ops.push({ k: 'put', m }); }
+      return;
+    }
+    if (o.id && typeof o.first_name === 'string') names.push({ id: num(o.id), n: `${o.first_name} ${o.last_name || ''}`.trim(), ph: safeUrl(o.photo_50 || o.photo_100) });
+    else if (o.id && typeof o.name === 'string' && ('screen_name' in o || 'is_closed' in o)) names.push({ id: -Math.abs(num(o.id)), n: o.name, ph: safeUrl(o.photo_50 || o.photo_100) });
+    else if (o.peer && o.peer.id && o.chat_settings && o.chat_settings.title) names.push({ id: num(o.peer.id), n: o.chat_settings.title, ph: safeUrl(o.chat_settings.photo && (o.chat_settings.photo.photo_50 || o.chat_settings.photo.photo_100)) });
+    for (const k in o) if (k !== 'attachments' && k !== 'reply_message' && k !== 'fwd_messages') this.scan(o[k], ops, names, lvl + 1);
+  },
+  // История приходит сплошным куском: сохранённого внутри нет — удалили, пока вкладка была закрыта
+  gaps(items, ops) {
+    if (!Array.isArray(items) || items.length < 2) return;
+    const p = num(items[0].peer_id), have = new Set(items.map(m => num(m.conversation_message_id)));
+    if (!p || items.some(m => num(m.peer_id) !== p)) return;
+    const lo = Math.min(...have), hi = Math.max(...have);
+    // дыра больше самого куска — это не сплошная история
+    if (!lo || hi - lo > items.length * 4 + 60) return;
+    Store.queue(async () => {
+      const all = await rq(Store.db.transaction('msgs').objectStore('msgs').getAll(IDBKeyRange.bound([p, lo], [p, hi])));
+      Store.apply(all.filter(m => !m.d && !have.has(m.c)).map(m => ({ k: 'del', p, c: m.c, away: true })));
+    });
+  },
+  hook() {
+    const of = W.fetch;
+    W.fetch = function (input, init) {
+      const pr = of.apply(this, arguments);
+      try {
+        const url = String(input && input.url || input);
+        if (Net.want(url)) pr.then(r => { if (r.ok) return r.clone().json().then(j => Net.onJson(url, j)); }).catch(() => {});
+      } catch {}
+      return pr;
+    };
+    const X = W.XMLHttpRequest.prototype, oo = X.open, os = X.send, urls = new WeakMap();
+    X.open = function (m, url) { urls.set(this, String(url)); return oo.apply(this, arguments); };
+    X.send = function () {
+      const url = urls.get(this);
+      if (url && Net.want(url)) this.addEventListener('load', () => {
+        try { Net.onJson(url, this.responseType === 'json' ? this.response : JSON.parse(this.responseText)); } catch {}
+      });
+      return os.apply(this, arguments);
+    };
+  },
+};
