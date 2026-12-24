@@ -36,6 +36,7 @@ const Tags = {
     for (const el of D.querySelectorAll('.ConvoListItem[data-peer-id] .ConvoTitle')) this.put(el, num(el.closest('[data-peer-id]').dataset.peerId));
     const p = peerNow();
     for (const el of D.querySelectorAll('.ConvoHeader__title')) this.put(el, p);
+    Quiet.mark();
     for (const el of D.querySelectorAll(AUTHOR)) { const a = el.closest('article.ConvoHistory__messageBlock'), i = a && Chat.who(a); if (i && i.a) { this.put(el, i.a); el.toggleAttribute('data-vks-adm', Cfg.v.adm && List.admin(i.p, i.a)); } }
   },
   menu(e) {
@@ -157,8 +158,9 @@ const Tags = {
     inp.focus(); inp.select();
   },
 };
+// Выключенный тумблер — пустой контур, включённый — залит: не спутать, даже если расширение вроде Dark Reader перекрасит страницу
 const TOGGLE_CSS = `
-.vks-tg { position: relative; flex: none; width: 28px; height: 16px; margin-left: auto; border-radius: 8px; background: color-mix(in srgb, currentColor 25%, transparent); transition: background-color .15s; }
-.vks-tg::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: translate .15s; }
-[aria-checked="true"] > .vks-tg { background: var(--vkui--color_background_accent, #5181b8); } [aria-checked="true"] > .vks-tg::after { translate: 12px; }
+.vks-tg { position: relative; flex: none; width: 28px; height: 16px; margin-left: auto; border-radius: 8px; box-shadow: inset 0 0 0 1.5px currentColor; opacity: .55; transition: background-color .15s, opacity .15s, box-shadow .15s; }
+.vks-tg::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; box-sizing: border-box; border: 2px solid transparent; border-radius: 50%; background: currentColor content-box; transition: translate .15s, border-width .15s; }
+[aria-checked="true"] > .vks-tg { background: var(--vkui--color_background_accent, #5181b8); box-shadow: none; opacity: 1; } [aria-checked="true"] > .vks-tg::after { translate: 12px; border-width: 0; background-color: #fff; }
 `;

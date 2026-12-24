@@ -392,6 +392,7 @@ const LIST_CSS = `
 [data-vks-tag]::after { content: attr(data-vks-tag); display: inline-block; flex: 0 0 auto; margin-left: 6px; padding: 0 5px; border-radius: 4px; font: 500 11px/14px var(--vkui--font_family_base, sans-serif); white-space: nowrap; vertical-align: -3px;
   color: color-mix(in srgb, var(--vks-tc) 78%, var(--vkui--color_text_primary, #e1e3e6)); background: color-mix(in srgb, var(--vks-tc) 18%, transparent); }
 [data-vks-tag]::after { max-width: 96px; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
+.ConvoHeader__title[data-vks-held]::before { content: 'прочтение скрыто'; order: 9; flex: none; margin-left: 8px; font: 400 12px/16px var(--vkui--font_family_base, sans-serif); color: var(--vkui--color_text_secondary); }
 [data-vks-adm]::before { content: '★'; margin-right: 4px; font: 11px/1 system-ui, sans-serif; }
 .vks-mi .vks-tg { margin-left: auto; }
 .vks-mi[aria-checked] .ActionsMenuAction__title { flex: none; } .vks-mi[aria-checked="true"] .ActionsMenuAction__icon { color: var(--vkui--color_icon_accent); }

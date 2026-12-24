@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.9
+// @version      0.9.1
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -182,6 +182,7 @@ const Log = {
     if (name === 'execute') { const code = String(body instanceof FormData || body instanceof URLSearchParams ? body.get('code') : typeof body === 'string' ? new URLSearchParams(body).get('code') : ''); name += ': ' + [...new Set(code.match(/API\.\w+\.\w+/g) || [])].join(' ').replace(/API\./g, ''); }
     const x = {}, r = j.responses || j.response;
     if (Array.isArray(j.responses)) { const ps = Net.parts(url, j, body), e = ps.filter(p => p.err).map(p => p.err + ' ' + p.m); name += ': ' + [...new Set(ps.map(p => p.m))].join(' '); if (e.length) x.коды = e; }
+    if (name === 'messages.markAsRead') x.нечиталка = Cfg.v.noRead ? 'общая' : Object.values(Cfg.v.readOf).filter(Boolean).length;
     if (j.error) x.код = j.error.error_code;
     if (j.execute_errors) x.коды = j.execute_errors.map(e => e.error_code + ' ' + e.method);
     if (JSON.stringify(r || '').includes('"invalidate_all":true')) x.сброс = true;
@@ -193,7 +194,7 @@ const Log = {
   report() {
     const s = List.state(), a = s && List.all(), fl = List.st && List.st.featureFlags, c = s && [...s.convos.values()].find(c => List.last(c)), it = c && List.last(c);
     const out = {
-      версия: '0.9', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
+      версия: '0.9.1', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
       чатов: s && s.convos.size, людей: s && s.peers && s.peers.size, ещё: a && a.hasMore, сбросов: s && s.meta && s.meta.resyncCount,
       выбрано: List.sel && List.sel.size, удаляется: List.run && { i: List.run.i, n: List.run.n }, загрузка: !!List.loading,
       роутер: !!List.router(), вёрстка: [...new Set([...D.querySelectorAll('.ConvoList, .ConvoList > *, .ConvoList__items > *')].map(e => String(e.className)))].slice(0, 30),
@@ -494,6 +495,8 @@ function lpOps(list) {
   for (const u of list) {
     if (!Array.isArray(u)) continue;
     const c = num(u[1]), fl = num(u[2]), p = num(u[3]);
+    // прочитали с другого устройства
+    if (u[0] === 10006) Quiet.hold(num(u[1]), false);
     if (u[0] === 10002 && fl & F_DEL && p) ops.push({ k: 'del', p, c, self: !(fl & F_ALL) });
     else if (u[0] === 10003) { if (fl & F_DEL && p) ops.push({ k: 'back', p, c }); }
     else if (u[0] === 10004 || u[0] === 10005 || u[0] === 10018) { const m = fromLp(u); if (m) ops.push({ k: 'put', m }); }
@@ -514,6 +517,16 @@ const Quiet = {
     Cfg.set({ [k + 'Of']: m });
   },
   bans(m, p, by) { return m === 'messages.markAsPlayed' ? Cfg.v.noPlayed : m === 'messages.setActivity' ? this.type(p) : m === 'messages.markAsRead' ? this.read(p) && String(by) !== '1' : m === 'messages.markReactionsAsRead' && this.read(p); },
+  // чаты, где «прочитано» придержали: собеседник ещё не знает. Пометка — в шапке чата
+  held: new Set(),
+  hold(p, on) { if (!p || this.held.has(p) === on) return; on ? this.held.add(p) : this.held.delete(p); this.mark(); },
+  mark() { const on = this.held.has(peerNow()); for (const el of D.querySelectorAll('.ConvoHeader__title')) el.toggleAttribute('data-vks-held', on); },
+  stops(m, p, by) { const x = this.bans(m, p, by); if (m === 'messages.markAsRead') this.hold(p, !!x); return x; },
+  // ответил — значит прочитал: чат отмечает сам ВК, как из своего меню
+  sent(body) {
+    const f = typeof body === 'string' ? new URLSearchParams(body) : body, p = f && f.get ? num(f.get('peer_id')) : 0;
+    if (p && !f.get('postponed') && this.held.has(p) && List.can()) List.act(p, 'mark_read');
+  },
   stat: url => /\/method\/(?:statEvents\.\w+|stats\.track\w+)/.test(url),
   // null — пропустить как есть, { stop } — не отправлять, { body } — отправить изменённое
   cut(url, body) {
@@ -526,15 +539,15 @@ const Quiet = {
     const json = typeof body === 'string' && body[0] === '{' ? JSON.parse(body) : null;
     const form = json ? null : body instanceof FormData ? body : new URLSearchParams(typeof body === 'string' || body instanceof URLSearchParams ? body : '');
     const q = new URL(url, location.href).searchParams, get = k => (json ? json[k] : form.get(k)) ?? q.get(k);
-    if (m[1] !== 'execute' && m[1] !== 'batch.call') return this.bans(m[1], num(get('peer_id')), get('mark_conversation_as_read')) ? { stop: true } : null;
+    if (m[1] !== 'execute' && m[1] !== 'batch.call') return this.stops(m[1], num(get('peer_id')), get('mark_conversation_as_read')) ? { stop: true } : null;
     // в связке с другими запросами подменяем лишний безобидным, чтобы не сбить порядок ответов
     const key = m[1] === 'execute' ? 'code' : 'requests', was = get(key);
     let now = was;
-    if (key === 'code') now = String(was || '').replace(/API\.(messages\.\w+)\((\{[^{}]*\})\)/g, (all, n, a) => (this.bans(n, num((/"?peer_id"?\s*:\s*"?(-?\d+)/.exec(a) || [])[1]), (/"?mark_conversation_as_read"?\s*:\s*"?(\d)/.exec(a) || [])[1]) ? 'API.utils.getServerTime({})' : all));
+    if (key === 'code') now = String(was || '').replace(/API\.(messages\.\w+)\((\{[^{}]*\})\)/g, (all, n, a) => (this.stops(n, num((/"?peer_id"?\s*:\s*"?(-?\d+)/.exec(a) || [])[1]), (/"?mark_conversation_as_read"?\s*:\s*"?(\d)/.exec(a) || [])[1]) ? 'API.utils.getServerTime({})' : all));
     else if (was) {
       const list = typeof was === 'string' ? JSON.parse(was) : was;
       let hit = false;
-      const out = list.map(r => (this.bans(r.method, num(r.params && r.params.peer_id), r.params && r.params.mark_conversation_as_read) ? (hit = true, { ...r, method: 'utils.getServerTime' }) : r));
+      const out = list.map(r => (this.stops(r.method, num(r.params && r.params.peer_id), r.params && r.params.mark_conversation_as_read) ? (hit = true, { ...r, method: 'utils.getServerTime' }) : r));
       if (hit) now = typeof was === 'string' ? JSON.stringify(out) : out;
     }
     if (now === was) return null;
@@ -561,6 +574,7 @@ const Net = {
       return;
     }
     const all = this.parts(url, j, body);
+    if (all[0] && all[0].m === 'messages.send' && all[0].r) Quiet.sent(body);
     if (all.some(x => x.m === 'messages.deleteConversation' && [9, 29].includes(x.err))) List.flood();
     const got = all.filter(x => x.r && typeof x.r === 'object');
     if (!got.length) return;
@@ -579,7 +593,7 @@ const Net = {
     let q = [];
     try { q = typeof body === 'string' && body[0] === '{' ? JSON.parse(body).requests : (typeof body === 'string' ? new URLSearchParams(body) : body).get('requests'); if (typeof q === 'string') q = JSON.parse(q); } catch {}
     const by = new Map(Array.isArray(q) ? q.map(x => [String(x.id), x.method]) : []);
-    return j.responses.filter(x => x && x.body).map(x => one(by.get(String(x.id)) || '', x.body.response, x.body.error));
+    return j.responses.filter(Boolean).map(x => { const b = x.body || {}; return one(by.get(String(x.id)) || '', b.response, x.error || b.error); });
   },
   // Разбор после того, как известен свой id: по нему определяется «моё»
   push(f) { Store.queue(() => { Store.apply(f()); }); },
@@ -624,7 +638,9 @@ const Net = {
       let args = arguments;
       try {
         const c = Quiet.cut(String(input && input.url || input), init && init.body);
+        if (c && c.stop && !c.answer) Log.add('придержано', (/\/method\/([\w.]+)/.exec(String(input && input.url || input)) || [])[1]);
         if (c && c.stop) return Promise.resolve(new Response(c.answer || '{"response":1}', { status: 200, headers: { 'content-type': 'application/json' } }));
+        if (c) Log.add('придержано в связке');
         if (c) args = [input, { ...init, body: c.body }];
       } catch (e) { console.warn('[VERDICT ВК]', e); }
       const t = performance.now();
@@ -900,6 +916,7 @@ const Tags = {
     for (const el of D.querySelectorAll('.ConvoListItem[data-peer-id] .ConvoTitle')) this.put(el, num(el.closest('[data-peer-id]').dataset.peerId));
     const p = peerNow();
     for (const el of D.querySelectorAll('.ConvoHeader__title')) this.put(el, p);
+    Quiet.mark();
     for (const el of D.querySelectorAll(AUTHOR)) { const a = el.closest('article.ConvoHistory__messageBlock'), i = a && Chat.who(a); if (i && i.a) { this.put(el, i.a); el.toggleAttribute('data-vks-adm', Cfg.v.adm && List.admin(i.p, i.a)); } }
   },
   menu(e) {
@@ -1021,10 +1038,11 @@ const Tags = {
     inp.focus(); inp.select();
   },
 };
+// Выключенный тумблер — пустой контур, включённый — залит: не спутать, даже если расширение вроде Dark Reader перекрасит страницу
 const TOGGLE_CSS = `
-.vks-tg { position: relative; flex: none; width: 28px; height: 16px; margin-left: auto; border-radius: 8px; background: color-mix(in srgb, currentColor 25%, transparent); transition: background-color .15s; }
-.vks-tg::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: translate .15s; }
-[aria-checked="true"] > .vks-tg { background: var(--vkui--color_background_accent, #5181b8); } [aria-checked="true"] > .vks-tg::after { translate: 12px; }
+.vks-tg { position: relative; flex: none; width: 28px; height: 16px; margin-left: auto; border-radius: 8px; box-shadow: inset 0 0 0 1.5px currentColor; opacity: .55; transition: background-color .15s, opacity .15s, box-shadow .15s; }
+.vks-tg::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; box-sizing: border-box; border: 2px solid transparent; border-radius: 50%; background: currentColor content-box; transition: translate .15s, border-width .15s; }
+[aria-checked="true"] > .vks-tg { background: var(--vkui--color_background_accent, #5181b8); box-shadow: none; opacity: 1; } [aria-checked="true"] > .vks-tg::after { translate: 12px; border-width: 0; background-color: #fff; }
 `;
 
 // ───── список чатов ─────
@@ -1421,6 +1439,7 @@ const LIST_CSS = `
 [data-vks-tag]::after { content: attr(data-vks-tag); display: inline-block; flex: 0 0 auto; margin-left: 6px; padding: 0 5px; border-radius: 4px; font: 500 11px/14px var(--vkui--font_family_base, sans-serif); white-space: nowrap; vertical-align: -3px;
   color: color-mix(in srgb, var(--vks-tc) 78%, var(--vkui--color_text_primary, #e1e3e6)); background: color-mix(in srgb, var(--vks-tc) 18%, transparent); }
 [data-vks-tag]::after { max-width: 96px; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
+.ConvoHeader__title[data-vks-held]::before { content: 'прочтение скрыто'; order: 9; flex: none; margin-left: 8px; font: 400 12px/16px var(--vkui--font_family_base, sans-serif); color: var(--vkui--color_text_secondary); }
 [data-vks-adm]::before { content: '★'; margin-right: 4px; font: 11px/1 system-ui, sans-serif; }
 .vks-mi .vks-tg { margin-left: auto; }
 .vks-mi[aria-checked] .ActionsMenuAction__title { flex: none; } .vks-mi[aria-checked="true"] .ActionsMenuAction__icon { color: var(--vkui--color_icon_accent); }
@@ -2060,7 +2079,7 @@ const Panel = {
       this.flag('Быстрое открытие чатов', 'fast'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
       this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }),
-      h('p', { class: 'ver' }, 'Версия 0.9'));
+      h('p', { class: 'ver' }, 'Версия 0.9.1'));
   },
 
   // ── детали
@@ -2154,7 +2173,7 @@ input[type="range"] { display: block; width: 100%; height: 20px; margin: 0; appe
 input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: color-mix(in srgb, var(--tx) 25%, transparent); } input[type="range"]::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -6px; border-radius: 50%; background: var(--tx); }
 input[type="range"]::-moz-range-track { height: 2px; background: color-mix(in srgb, var(--tx) 25%, transparent); } input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--tx); }
 input[type="color"] { box-shadow: 0 0 0 1px var(--ln); width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: none; cursor: pointer; } input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; } input[type="color"]::-webkit-color-swatch { border: 0; } input[type="color"]::-moz-color-swatch { border: 0; }
-.sws { appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 10px; background: color-mix(in srgb, var(--tx) 25%, transparent); cursor: pointer; transition: background .15s; } .sws::after { content: ''; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; } .sws:checked { background: var(--ac); } .sws:checked::after { transform: translateX(14px); }
+.sws { appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 10px; box-shadow: inset 0 0 0 1.5px var(--tx2); cursor: pointer; transition: background .15s, box-shadow .15s; } .sws::after { content: ''; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; box-sizing: border-box; border: 2px solid transparent; border-radius: 50%; background: var(--tx2) content-box; transition: transform .15s, border-width .15s; } .sws:checked { background: var(--ac); box-shadow: none; } .sws:checked::after { transform: translateX(14px); border-width: 0; background-color: #fff; }
 .btn { flex: none; height: 30px; padding: 0 14px; border-radius: 6px; background: var(--fl); } .btn:hover { background: var(--ln); } .btn.main { background: var(--ac); color: var(--vkui--color_text_contrast_themed, #fff); }
 .pop { position: fixed; z-index: 2147483001; display: flex; flex-direction: column; gap: 10px; width: 264px; padding: 14px; border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 1px var(--ln), 0 6px 20px rgba(0,0,0,.35); } .pop b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pop p { margin: 0; color: var(--tx2); } .names { max-height: 144px; overflow: auto; scrollbar-width: thin; } .names div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .btn.red { background: #b8443d; color: #fff; }

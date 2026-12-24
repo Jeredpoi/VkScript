@@ -105,6 +105,14 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Неписалка'); await p.waitForTimeout(200); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
     z = await hit('messages.setActivity', { peer_id: P, type: 'typing' }); ok(tag + ': невидимка из шапки чата', !z[0].length, z);
     await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Неписалка'); ok(tag + ': выключается там же', (await p.getAttribute('.menu button:has-text("Неписалка")', 'aria-checked')) === 'false'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    // пометка «прочтение скрыто» и отметка после ответа
+    await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Нечиталка'); await p.keyboard.press('Escape'); const held = () => p.evaluate(() => { const e = document.querySelector('.ConvoHeader__title'); return [e.hasAttribute('data-vks-held'), getComputedStyle(e, '::before').content]; });
+    q = [(await held())[0]]; z = await hit('messages.markAsRead', { peer_id: P, up_to_cmid: 10, mark_conversation_as_read: 0 }); await p.waitForTimeout(150); q.push(...await held()); await p.screenshot({ path: `${OUT}/${tag}-17.png` });
+    ok(tag + ': видно, что прочтение скрыто', !z[0].length && !q[0] && q[1] && q[2].includes('скрыто'), q);
+    await hit('messages.send', { peer_id: 201, message: 'x' }); await p.waitForTimeout(200); q = [await p.evaluate(() => (window.acts || []).length)]; await hit('messages.send', { peer_id: P, message: 'x', postponed: '{}' }); await p.waitForTimeout(200); q.push(await p.evaluate(() => (window.acts || []).length));
+    await hit('messages.send', { peer_id: P, message: 'x' }); await p.waitForTimeout(300); q.push(await p.evaluate(() => (window.acts || []).join())); push([10006, P, 10, 0]); await p.waitForTimeout(400); q.push((await held())[0]);
+    ok(tag + ': ответил — отмечено прочитанным', q[0] === 1 && q[1] === 1 && q[2] === 'mark_read,201,mark_read,' + P && !q[3], q); await p.evaluate(() => { delete window.acts; });
+    await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Нечиталка'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
     // аватарки
     await p.click('nav >> text=Вид'); await p.click('text=Квадрат'); await p.waitForTimeout(200);
     q = await p.$$eval('.MEAvatar, .MEAvatar__imgWrapper, .BasicAvatar, .BasicAvatar__noImg', a => [...new Set(a.map(e => { const c = getComputedStyle(e); return c.borderRadius + c.clipPath; }))]); ok(tag + ': аватарки квадратные', q.join() === '0pxnone', q);

@@ -66,6 +66,8 @@ function lpOps(list) {
   for (const u of list) {
     if (!Array.isArray(u)) continue;
     const c = num(u[1]), fl = num(u[2]), p = num(u[3]);
+    // прочитали с другого устройства
+    if (u[0] === 10006) Quiet.hold(num(u[1]), false);
     if (u[0] === 10002 && fl & F_DEL && p) ops.push({ k: 'del', p, c, self: !(fl & F_ALL) });
     else if (u[0] === 10003) { if (fl & F_DEL && p) ops.push({ k: 'back', p, c }); }
     else if (u[0] === 10004 || u[0] === 10005 || u[0] === 10018) { const m = fromLp(u); if (m) ops.push({ k: 'put', m }); }
@@ -86,6 +88,16 @@ const Quiet = {
     Cfg.set({ [k + 'Of']: m });
   },
   bans(m, p, by) { return m === 'messages.markAsPlayed' ? Cfg.v.noPlayed : m === 'messages.setActivity' ? this.type(p) : m === 'messages.markAsRead' ? this.read(p) && String(by) !== '1' : m === 'messages.markReactionsAsRead' && this.read(p); },
+  // чаты, где «прочитано» придержали: собеседник ещё не знает. Пометка — в шапке чата
+  held: new Set(),
+  hold(p, on) { if (!p || this.held.has(p) === on) return; on ? this.held.add(p) : this.held.delete(p); this.mark(); },
+  mark() { const on = this.held.has(peerNow()); for (const el of D.querySelectorAll('.ConvoHeader__title')) el.toggleAttribute('data-vks-held', on); },
+  stops(m, p, by) { const x = this.bans(m, p, by); if (m === 'messages.markAsRead') this.hold(p, !!x); return x; },
+  // ответил — значит прочитал: чат отмечает сам ВК, как из своего меню
+  sent(body) {
+    const f = typeof body === 'string' ? new URLSearchParams(body) : body, p = f && f.get ? num(f.get('peer_id')) : 0;
+    if (p && !f.get('postponed') && this.held.has(p) && List.can()) List.act(p, 'mark_read');
+  },
   stat: url => /\/method\/(?:statEvents\.\w+|stats\.track\w+)/.test(url),
   // null — пропустить как есть, { stop } — не отправлять, { body } — отправить изменённое
   cut(url, body) {
@@ -98,15 +110,15 @@ const Quiet = {
     const json = typeof body === 'string' && body[0] === '{' ? JSON.parse(body) : null;
     const form = json ? null : body instanceof FormData ? body : new URLSearchParams(typeof body === 'string' || body instanceof URLSearchParams ? body : '');
     const q = new URL(url, location.href).searchParams, get = k => (json ? json[k] : form.get(k)) ?? q.get(k);
-    if (m[1] !== 'execute' && m[1] !== 'batch.call') return this.bans(m[1], num(get('peer_id')), get('mark_conversation_as_read')) ? { stop: true } : null;
+    if (m[1] !== 'execute' && m[1] !== 'batch.call') return this.stops(m[1], num(get('peer_id')), get('mark_conversation_as_read')) ? { stop: true } : null;
     // в связке с другими запросами подменяем лишний безобидным, чтобы не сбить порядок ответов
     const key = m[1] === 'execute' ? 'code' : 'requests', was = get(key);
     let now = was;
-    if (key === 'code') now = String(was || '').replace(/API\.(messages\.\w+)\((\{[^{}]*\})\)/g, (all, n, a) => (this.bans(n, num((/"?peer_id"?\s*:\s*"?(-?\d+)/.exec(a) || [])[1]), (/"?mark_conversation_as_read"?\s*:\s*"?(\d)/.exec(a) || [])[1]) ? 'API.utils.getServerTime({})' : all));
+    if (key === 'code') now = String(was || '').replace(/API\.(messages\.\w+)\((\{[^{}]*\})\)/g, (all, n, a) => (this.stops(n, num((/"?peer_id"?\s*:\s*"?(-?\d+)/.exec(a) || [])[1]), (/"?mark_conversation_as_read"?\s*:\s*"?(\d)/.exec(a) || [])[1]) ? 'API.utils.getServerTime({})' : all));
     else if (was) {
       const list = typeof was === 'string' ? JSON.parse(was) : was;
       let hit = false;
-      const out = list.map(r => (this.bans(r.method, num(r.params && r.params.peer_id), r.params && r.params.mark_conversation_as_read) ? (hit = true, { ...r, method: 'utils.getServerTime' }) : r));
+      const out = list.map(r => (this.stops(r.method, num(r.params && r.params.peer_id), r.params && r.params.mark_conversation_as_read) ? (hit = true, { ...r, method: 'utils.getServerTime' }) : r));
       if (hit) now = typeof was === 'string' ? JSON.stringify(out) : out;
     }
     if (now === was) return null;
@@ -133,6 +145,7 @@ const Net = {
       return;
     }
     const all = this.parts(url, j, body);
+    if (all[0] && all[0].m === 'messages.send' && all[0].r) Quiet.sent(body);
     if (all.some(x => x.m === 'messages.deleteConversation' && [9, 29].includes(x.err))) List.flood();
     const got = all.filter(x => x.r && typeof x.r === 'object');
     if (!got.length) return;
@@ -151,7 +164,7 @@ const Net = {
     let q = [];
     try { q = typeof body === 'string' && body[0] === '{' ? JSON.parse(body).requests : (typeof body === 'string' ? new URLSearchParams(body) : body).get('requests'); if (typeof q === 'string') q = JSON.parse(q); } catch {}
     const by = new Map(Array.isArray(q) ? q.map(x => [String(x.id), x.method]) : []);
-    return j.responses.filter(x => x && x.body).map(x => one(by.get(String(x.id)) || '', x.body.response, x.body.error));
+    return j.responses.filter(Boolean).map(x => { const b = x.body || {}; return one(by.get(String(x.id)) || '', b.response, x.error || b.error); });
   },
   // Разбор после того, как известен свой id: по нему определяется «моё»
   push(f) { Store.queue(() => { Store.apply(f()); }); },
@@ -196,7 +209,9 @@ const Net = {
       let args = arguments;
       try {
         const c = Quiet.cut(String(input && input.url || input), init && init.body);
+        if (c && c.stop && !c.answer) Log.add('придержано', (/\/method\/([\w.]+)/.exec(String(input && input.url || input)) || [])[1]);
         if (c && c.stop) return Promise.resolve(new Response(c.answer || '{"response":1}', { status: 200, headers: { 'content-type': 'application/json' } }));
+        if (c) Log.add('придержано в связке');
         if (c) args = [input, { ...init, body: c.body }];
       } catch (e) { console.warn('[VERDICT ВК]', e); }
       const t = performance.now();

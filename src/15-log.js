@@ -31,6 +31,7 @@ const Log = {
     if (name === 'execute') { const code = String(body instanceof FormData || body instanceof URLSearchParams ? body.get('code') : typeof body === 'string' ? new URLSearchParams(body).get('code') : ''); name += ': ' + [...new Set(code.match(/API\.\w+\.\w+/g) || [])].join(' ').replace(/API\./g, ''); }
     const x = {}, r = j.responses || j.response;
     if (Array.isArray(j.responses)) { const ps = Net.parts(url, j, body), e = ps.filter(p => p.err).map(p => p.err + ' ' + p.m); name += ': ' + [...new Set(ps.map(p => p.m))].join(' '); if (e.length) x.коды = e; }
+    if (name === 'messages.markAsRead') x.нечиталка = Cfg.v.noRead ? 'общая' : Object.values(Cfg.v.readOf).filter(Boolean).length;
     if (j.error) x.код = j.error.error_code;
     if (j.execute_errors) x.коды = j.execute_errors.map(e => e.error_code + ' ' + e.method);
     if (JSON.stringify(r || '').includes('"invalidate_all":true')) x.сброс = true;
