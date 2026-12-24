@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.7.1
+// @version      0.8
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -147,6 +147,62 @@ const Cfg = {
 };
 Cfg.load();
 W.addEventListener('storage', e => { if (e.key === 'vks.cfg') { Cfg.load(); Cfg.fire(); } });
+
+// ───── отчёт о сбоях ─────
+// Последние события ВК в этой вкладке: названия запросов, время, ошибки, состояние списка чатов.
+// Без текстов, имён, номеров чатов и ключей. Никуда не отправляется, файл отдаёт команда vksReport() в консоли
+const Log = {
+  a: [], t: 0,
+  start() {
+    try { this.a = JSON.parse(sessionStorage.getItem('vks-log') || '[]'); } catch {}
+    if (!Array.isArray(this.a)) this.a = [];
+    const n = performance.getEntriesByType('navigation')[0];
+    this.add('страница', n && n.type, /^\/im\b/.test(location.pathname) || location.host === 'web.vk.me' ? 'мессенджер' : 'другая');
+    addEventListener('pagehide', () => { this.add('уход со страницы'); this.save(); });
+    addEventListener('error', e => this.add('ошибка', this.clean(e.message)));
+    addEventListener('unhandledrejection', e => this.add('ошибка', this.clean(e.reason && e.reason.message || e.reason)));
+    W.vksReport = () => this.report();
+  },
+  clean: s => String(s).replace(/https?:\S+/g, 'адрес').replace(/["'«`][^"'»`]*["'»`]/g, '«…»').replace(/\d+/g, '#').slice(0, 160),
+  add(...x) {
+    this.a.push([Date.now(), ...x]);
+    if (this.a.length > 900) this.a.splice(0, 200);
+    if (!this.t) this.t = setTimeout(() => { this.t = 0; this.save(); }, 500);
+  },
+  save() { try { sessionStorage.setItem('vks-log', JSON.stringify(this.a)); } catch {} },
+  net(url, body, j, ms) {
+    const m = /\/method\/([\w.]+)/.exec(url);
+    if (!m) {
+      const c = {}; for (const u of Array.isArray(j.updates) ? j.updates : []) c[u[0]] = (c[u[0]] || 0) + 1;
+      if (j.failed || Object.keys(c).length) this.add('события', j.failed ? { failed: j.failed } : c);
+      return;
+    }
+    let name = m[1];
+    if (name === 'execute') { const code = String(body instanceof FormData || body instanceof URLSearchParams ? body.get('code') : typeof body === 'string' ? new URLSearchParams(body).get('code') : ''); name += ': ' + [...new Set(code.match(/API\.\w+\.\w+/g) || [])].join(' ').replace(/API\./g, ''); }
+    const x = {}, r = j.response;
+    if (j.error) x.код = j.error.error_code;
+    if (j.execute_errors) x.коды = j.execute_errors.map(e => e.error_code + ' ' + e.method);
+    if (JSON.stringify(r || '').includes('"invalidate_all":true')) x.сброс = true;
+    if (r && Array.isArray(r.items)) x.штук = r.items.length;
+    this.add(name, Math.round(ms), x);
+  },
+  // вид данных: только названия полей
+  shape(o, d = 0) { return o === null || typeof o !== 'object' ? typeof o : o instanceof Map || o instanceof Set ? `${o.constructor.name}(${o.size})` : Array.isArray(o) ? [o.length, o.length && d < 3 ? this.shape(o[0], d + 1) : ''] : d > 2 ? 'object' : Object.fromEntries(Object.entries(o).slice(0, 60).map(([k, v]) => [k.replace(/\d+/g, '#'), this.shape(v, d + 1)])); },
+  report() {
+    const s = List.state(), a = s && List.all(), fl = List.st && List.st.featureFlags, c = s && [...s.convos.values()].find(c => List.last(c)), it = c && List.last(c);
+    const out = {
+      версия: '0.8', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
+      чатов: s && s.convos.size, людей: s && s.peers && s.peers.size, ещё: a && a.hasMore, сбросов: s && s.meta && s.meta.resyncCount,
+      выбрано: List.sel && List.sel.size, удаляется: List.run && { i: List.run.i, n: List.run.n }, загрузка: !!List.loading,
+      роутер: !!List.router(), вёрстка: [...new Set([...D.querySelectorAll('.ConvoList, .ConvoList > *, .ConvoList__items > *')].map(e => String(e.className)))].slice(0, 30),
+      флаги: fl && Object.fromEntries(Object.entries(fl).filter(([, v]) => typeof v !== 'object')), замок: s && s.locks && this.shape(s.locks),
+      чат: c && this.shape(c), сообщение: it && this.shape(it), порядок: a && this.shape(a), события: this.a.map(([t, ...x]) => [new Date(t).toISOString().slice(11, 23), ...x]),
+    };
+    const u = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' })), l = h('a', { href: u, download: 'verdict-report.json' });
+    D.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 10000);
+    return 'Файл verdict-report.json сохранён';
+  },
+};
 
 // ───── хранилище ─────
 // Запись: p беседа, c номер в беседе, a автор, t время, x текст, at вложения, q вложения подробные, r ответ на, fw пересланные,
@@ -489,8 +545,9 @@ const Net = {
   isLp: url => /[?&]mode=\d+/.test(url) && /[?&]version=\d+/.test(url),
   isApi: url => /\/method\/(messages|execute|batch|users|groups|account|channels)\b/.test(url),
   want(url) { return this.isLp(url) || this.isApi(url); },
-  onJson(url, j) {
+  onJson(url, j, body, t) {
     if (!j || typeof j !== 'object') return;
+    try { Log.net(url, body, j, performance.now() - t); } catch {}
     if (this.isLp(url)) {
       const id = /im(\d{1,12})(?:\?|$)/.exec(url);
       if (id) Store.start(num(id[1]));
@@ -548,19 +605,19 @@ const Net = {
         if (c && c.stop) return Promise.resolve(new Response(c.answer || '{"response":1}', { status: 200, headers: { 'content-type': 'application/json' } }));
         if (c) args = [input, { ...init, body: c.body }];
       } catch (e) { console.warn('[VERDICT ВК]', e); }
-      const pr = of.apply(this, args);
+      const t = performance.now(), pr = of.apply(this, args);
       try {
         const url = String(input && input.url || input);
-        if (Net.want(url)) pr.then(r => { if (r.ok) return r.clone().json().then(j => Net.onJson(url, j)); }).catch(() => {});
+        if (Net.want(url)) pr.then(r => { if (r.ok) return r.clone().json().then(j => Net.onJson(url, j, init && init.body, t)); }).catch(() => {});
       } catch {}
       return pr;
     };
     const X = W.XMLHttpRequest.prototype, oo = X.open, os = X.send, urls = new WeakMap();
     X.open = function (m, url) { urls.set(this, String(url)); return oo.apply(this, arguments); };
     X.send = function () {
-      const url = urls.get(this);
+      const url = urls.get(this), body = arguments[0], t = performance.now();
       if (url && Net.want(url)) this.addEventListener('load', () => {
-        try { Net.onJson(url, this.responseType === 'json' ? this.response : JSON.parse(this.responseText)); } catch {}
+        try { Net.onJson(url, this.responseType === 'json' ? this.response : JSON.parse(this.responseText), body, t); } catch {}
       });
       return os.apply(this, arguments);
     };
@@ -994,22 +1051,24 @@ const List = {
   choose(p) { this.sel = new Set(p ? [p] : []); this.y = -1; this.sync(); this.load(Infinity); },
   // stay — вернуть список ВК на том же месте
   unchoose() { this.sel = null; this.run = null; this.every = null; this.stay = true; this.sync(); this.stay = false; },
-  going: new Set(), kids: new Map(), stay: false, need: 0, loading: null, every: null, from: 0, y: -1, want: 0, knownAt: 0, back: false,
+  going: new Set(), kids: new Map(), stay: false, need: 0, loading: null, every: null, from: 0, y: -1, want: 0, knownAt: 0, back: false, hold: null, shown: [], r0: null,
   // Shift — выделить всё от прошлого щелчка до этого
   flipSel(id, range) {
     const on = !this.sel.has(id), ids = [...this.kids.keys()], a = ids.indexOf(this.from), b = ids.indexOf(id);
     const s = this.state(), fixed = p => p === Store.uid || num((s.convos.get(p) || {}).majorSortId);
-    for (const p of range && a >= 0 ? ids.slice(Math.min(a, b), Math.max(a, b) + 1).filter(p => p === id || !fixed(p)) : [id]) on ? this.sel.add(p) : this.sel.delete(p);
+    for (const p of range && a >= 0 ? ids.slice(Math.min(a, b), Math.max(a, b) + 1).filter(p => p === id || !fixed(p) && !this.queued(p)) : [id]) on ? this.sel.add(p) : this.sel.delete(p);
     this.from = id; this.sync();
   },
+  // Текст ВК хранит кусками: слова, смайлы, упоминания, ссылки
+  text: m => (Array.isArray(m.chunks) ? m.chunks.map(c => c.text || c.displayName || c.title || '').join('') : plain(m.text)),
   ask(e) {
-    const s = this.state(), ids = [...this.sel].filter(id => s.convos.has(id)), n = ids.length, r = e.currentTarget.getBoundingClientRect();
+    const s = this.state(), ids = [...this.sel], n = ids.length, r = e.currentTarget.getBoundingClientRect();
     if (!n) return;
     this.every = null;
     Tags.show(h('div', { class: 'pop', role: 'alertdialog', 'aria-label': 'Удаление чатов' },
       h('b', {}, `Удалить ${n} ${plural(n, 'чат', 'чата', 'чатов')}?`),
       h('div', { class: 'names' }, ids.map(id => h('div', {}, this.title(id)))),
-      h('p', {}, 'Переписка сотрётся только у тебя. Вернуть её нельзя.', ids.some(id => KINDS[s.convos.get(id).kind] === 'chat') ? ' Из бесед ты не выйдешь.' : ''),
+      h('p', {}, 'Переписка сотрётся только у тебя. Вернуть её нельзя.', ids.some(id => id > 2e9) ? ' Из бесед ты не выйдешь.' : ''),
       h('div', { class: 'line' }, h('button', { type: 'button', class: 'btn red', onclick: () => { Tags.close(); this.wipe(ids); } }, 'Удалить'), h('button', { type: 'button', class: 'btn', onclick: () => Tags.close() }, 'Отмена'))), r.left, r.bottom + 6);
     // фокус на «Отмена»: Esc закрывает окно, Enter не удаляет по ошибке
     Tags.box.querySelector('.btn:not(.red)').focus({ preventScroll: true });
@@ -1028,39 +1087,52 @@ const List = {
       setTimeout(() => { this.load(Infinity); Panel.toast(`Страница обновилась. Не удалено: ${q.ids.length}`); }, 0);
     } catch {}
   },
+  queued(id) { return !!this.run && this.run.left.has(id); },
   async wipe(ids) {
-    const run = this.run = { i: 0, n: ids.length }, left = new Set(ids), busy = new Set(), nap = ms => new Promise(k => setTimeout(k, ms));
+    for (const id of ids) this.sel && this.sel.delete(id);
+    // удаление уже идёт — добавляем в ту же очередь
+    if (this.run) { for (const id of ids) if (!this.run.left.has(id)) { this.run.left.add(id); this.run.n++; } this.keep(this.run.left); this.sync(); return; }
+    const run = this.run = { i: 0, n: ids.length, left: new Set(ids) }, busy = new Map(), nap = ms => new Promise(k => setTimeout(k, ms)), gone = [];
     // при массовых изменениях ВК перезагружает страницу; этим флагом он обновляет данные на месте
-    const fl = this.st.featureFlags, old = fl && fl.vkm_hard_state_resync, resets = this.resets();
+    const fl = this.st.featureFlags, old = fl && fl.vkm_hard_state_resync;
     try { if (fl) fl.vkm_hard_state_resync = true; } catch {}
-    let bad = 0, done = 0, gap = 180;
-    this.keep(left);
+    let bad = 0, done = 0, gap = 250, resets = this.resets();
+    Log.add('удаление', ids.length);
+    this.keep(run.left);
     const one = async id => {
       const c = this.state().convos.get(id), last = c ? this.last(c) : null, t = Date.now();
       // строка уходит сразу; не вышло — вернётся
       this.going.add(id); this.plan();
-      const ok = !c || await this.act(id, 'clear');
+      // чата нет, хотя список загружен целиком, — он уже удалён
+      const a = this.all(), ok = c ? await this.act(id, 'clear') : !(a && a.hasMore), ms = Date.now() - t;
+      Log.add('удалён', ok, ms);
       // долго отвечает — ВК просит не частить
-      gap = Date.now() - t > 1800 ? Math.min(450, gap + 40) : Math.max(180, gap - 10);
-      if (ok) { done++; if (last) this.gone[id] = num(last.cmid); this.sel && this.sel.delete(id); } else bad++;
-      this.going.delete(id); left.delete(id); run.i++;
-      if (this.run === run) this.keep(left);
+      gap = ms > 1800 ? Math.min(1500, gap + 40) : Math.max(250, gap - 10);
+      if (ok) { done++; gone.push(id); if (last) this.gone[id] = num(last.cmid); } else { bad++; this.sel && this.sel.add(id); }
+      this.going.delete(id); run.left.delete(id); run.i++;
+      if (this.run === run) this.keep(run.left);
       this.plan();
     };
     this.sync();
-    for (const id of ids) {
-      while (busy.size >= 5) await Promise.race(busy);
-      if (this.run !== run) break;
-      // ВК сбросил свой список — ждём, пока чат загрузится снова
-      if (!this.state().convos.has(id) && this.resets() !== resets) { this.load(Infinity); await this.until(() => this.state().convos.has(id) || !this.loading || this.run !== run, 60000); if (this.run !== run) break; }
-      const j = one(id).finally(() => busy.delete(j)); busy.add(j);
+    while (this.run === run && run.left.size) {
+      const wait = [...run.left].filter(id => !busy.has(id));
+      if (!wait.length || busy.size >= 4) { await Promise.race(busy.values()); continue; }
+      // после сброса сбавляем темп
+      if (this.resets() !== resets) { resets = this.resets(); gap = Math.min(1500, gap * 2); this.load(Infinity); }
+      const s = this.state();
+      let id = wait.find(id => s.convos.has(id));
+      if (id === undefined) { if (this.loading) { await nap(200); continue; } id = wait[0]; }
+      busy.set(id, one(id).catch(() => { this.going.delete(id); run.left.delete(id); }).then(() => busy.delete(id)));
       await nap(gap);
     }
-    await Promise.all(busy);
+    await Promise.all(busy.values());
+    // остановили — невыполненное снова отмечено
+    if (this.sel) for (const id of run.left) this.sel.add(id);
     this.keep(null);
+    Log.add('удаление кончилось', done, bad);
     setTimeout(() => { try { if (fl && !this.run) fl.vkm_hard_state_resync = old; } catch {} }, 30000);
     // свой список убираем, когда ВК тоже забыл эти чаты, иначе они мелькнут в его списке
-    const stay = () => ids.some(id => { const c = this.gone[id] && this.state().convos.get(id), m = c && this.last(c); return m && num(m.cmid) <= this.gone[id]; });
+    const stay = () => gone.some(id => { const c = this.gone[id] && this.state().convos.get(id), m = c && this.last(c); return m && num(m.cmid) <= this.gone[id]; });
     if (this.run === run && !bad) await this.until(() => !stay(), 3000);
     if (this.run === run) { this.run = null; if (this.sel && !this.sel.size) this.sel = null; }
     this.sync();
@@ -1077,8 +1149,6 @@ const List = {
       for (let miss = 0; this.need > 0 && miss < 3 && (this.sel || this.f || Cfg.v.sort);) {
         const s = this.state(), a = this.all(), was = s.convos.size, r = this.resets(), edge = a && JSON.stringify(a.boundaries);
         if (!a || !a.hasMore) break;
-        // удаление важнее, если только оно само не ждёт этих чатов
-        if (this.run && this.going.size) { await new Promise(k => setTimeout(k, 300)); continue; }
         this.st.dispatch({ type: 'MoreIMItemsNeeded', organiser: { kind: 'filters', filter: 'all' } });
         const ok = await this.until(() => { const b = this.all(); return !b || !b.hasMore || this.state().convos.size > was || this.resets() !== r || JSON.stringify(b.boundaries) !== edge; }, 6000);
         if (ok) { miss = 0; this.need--; } else miss++;
@@ -1120,7 +1190,13 @@ const List = {
     if (!ok) { this.off(); if (this.bar) this.bar.remove(); return; }
     const words = [...FILTERS, ...Tags.used().map(n => ['t:' + n, n])], sel = this.sel, run = this.run;
     if (!words.some(w => w[0] === this.f)) this.f = '';
-    const rows = sel || this.f || Cfg.v.sort ? this.pick(this.rows(s)) : [], can = sel ? rows.filter(r => !r.maj && r.id !== Store.uid) : [];
+    const own = sel || this.f || Cfg.v.sort, all = own ? this.rows(s) : [], r1 = this.resets();
+    // ВК сбросил чаты и грузит их заново: пока не догрузит, показываем прежние строки, чтобы список не прыгал
+    if (this.r0 !== null && r1 !== this.r0) { Log.add('сброс списка', s.convos.size); if (own) { this.hold = this.shown; this.load(Infinity); } }
+    this.r0 = r1;
+    if (this.hold && this.loading) all.push(...this.hold.filter(r => !s.convos.has(r.id) && !this.going.has(r.id) && !(num(r.m.cmid) <= num(this.gone[r.id])))); else this.hold = null;
+    this.shown = all;
+    const rows = this.pick(all), can = sel ? rows.filter(r => !r.maj && r.id !== Store.uid && !this.queued(r.id)) : [];
     // «Все» нажали до конца загрузки: отмечаем и те, что догрузились
     if (sel && this.every) { for (const r of can) if (!this.every.has(r.id)) { this.every.add(r.id); sel.add(r.id); } if (!this.loading) this.every = null; }
     const full = !!can.length && can.every(r => sel.has(r.id));
@@ -1137,8 +1213,8 @@ const List = {
     this.tools(sel, run, full);
     if (!this.f && !Cfg.v.sort && !sel) { this.off(); return; }
     const now = peerNow();
-    const say = r => { const m = r.m, w = r.k === 'chat' && !m.isOut && m.authorId ? this.title(num(m.authorId)).split(' ')[0] + ': ' : m.isOut ? 'Вы: ' : ''; return m.kind !== 'Normal' ? '' : w + (Array.from(plain(m.text).replace(/\s+/g, ' ')).slice(0, 120).join('') || 'Вложение'); };
-    const sig = JSON.stringify(rows.map(r => [r.id, r.n, r.un, r.mk, r.m.cmid, r.m.updatedAt, say(r), r.tag, r.id === now, !!sel && sel.has(r.id), Quiet.on(r.id)]).concat([[!!sel]]));
+    const say = r => { const m = r.m, w = r.k === 'chat' && !m.isOut && m.authorId ? this.title(num(m.authorId)).split(' ')[0] + ': ' : m.isOut ? 'Вы: ' : ''; return m.kind !== 'Normal' ? '' : w + (Array.from(this.text(m).replace(/\s+/g, ' ')).slice(0, 120).join('') || 'Вложение'); };
+    const sig = JSON.stringify(rows.map(r => [r.id, r.n, r.un, r.mk, r.m.cmid, r.m.updatedAt, say(r), r.tag, r.id === now, !!sel && sel.has(r.id), this.queued(r.id), Quiet.on(r.id)]).concat([[!!sel]]));
     let from = -1;
     if (!this.box || !this.box.isConnected) {
       this.off();
@@ -1157,9 +1233,7 @@ const List = {
     const fade = this.top;
     this.top = false;
     this.draw(rows, say, now, fade);
-    // ВК пересобрал список: возвращаемся на прежнее место, как только хватит строк
-    if (sel && this.r0 !== this.resets()) { this.want = Math.max(this.want, this.y); }
-    this.r0 = this.resets();
+    // возвращаемся на прежнее место, как только хватит строк
     if (this.want > 0) { this.box.scrollTop = this.want; if (this.box.scrollTop >= this.want - 2 || !this.loading) this.want = 0; }
     else if (from >= 0) this.box.scrollTop = from;
     if (fade) { this.box.scrollTop = 0; move(this.box, [{ opacity: 0 }, { opacity: 1 }]); }
@@ -1173,17 +1247,18 @@ const List = {
     o.classList.toggle('vks-on', !!Cfg.v.sort); o.querySelector('select').value = Cfg.v.sort;
     let t = bar.querySelector('.vks-pick:not([data-bye])');
     if (!sel) { if (t) this.bye(t); return; }
-    const mode = run ? 'run' : 'sel';
+    const mode = !run ? 'sel' : sel.size ? 'more' : 'run';
     if (!t) { t = h('div', { class: 'vks-pick' }); bar.append(t); move(t, [{ height: 0, opacity: 0 }, { height: '28px', opacity: 1 }]); }
     if (t.dataset.m !== mode) {
       const btn = (n, f, x) => h('button', { type: 'button', onclick: f, ...x }, n);
       t.dataset.m = mode;
-      t.replaceChildren(h('span'), ...(run ? [btn('Остановить', () => { this.run = null; this.sync(); })] : [
-        btn('Все', () => { const a = this.pick(this.rows(this.state())).filter(r => !r.maj && r.id !== Store.uid), f = a.length && a.every(r => this.sel.has(r.id)); this.every = !f && this.loading ? new Set(a.map(r => r.id)) : null; for (const r of a) f ? this.sel.delete(r.id) : this.sel.add(r.id); this.sync(); }, { class: 'vks-all', title: 'Кроме закреплённых и Избранного' }),
+      t.replaceChildren(h('span'), ...(run ? [mode === 'more' ? btn('', e => this.ask(e), { class: 'vks-red vks-more' }) : null, btn('Остановить', () => { this.run = null; this.sync(); })].filter(Boolean) : [
+        btn('Все', () => { const a = this.pick(this.rows(this.state())).filter(r => !r.maj && r.id !== Store.uid && !this.queued(r.id)), f = a.length && a.every(r => this.sel.has(r.id)); this.every = !f && this.loading ? new Set(a.map(r => r.id)) : null; for (const r of a) f ? this.sel.delete(r.id) : this.sel.add(r.id); this.sync(); }, { class: 'vks-all', title: 'Кроме закреплённых и Избранного' }),
         btn('Удалить', e => this.ask(e), { class: 'vks-red' }), btn('Отмена', () => this.unchoose())]));
     }
     const put = (el, v) => { if (el.textContent !== v) el.textContent = v; };
-    put(t.firstChild, run ? `Удалено ${run.i} из ${run.n}` : `Выбрано ${sel.size}` + (this.loading ? `, загружено ${this.state().convos.size}…` : ''));
+    put(t.firstChild, run ? (sel.size ? '' : 'Удалено ') + `${run.i} из ${run.n}` : `Выбрано ${sel.size}` + (this.loading ? `, загружено ${this.state().convos.size}…` : ''));
+    if (mode === 'more') put(t.querySelector('.vks-more'), `Удалить ещё ${sel.size}`);
     if (!run) { put(t.querySelector('.vks-all'), full ? 'Снять' : 'Все'); t.querySelector('.vks-red').disabled = !sel.size; }
   },
   bye(el) {
@@ -1192,7 +1267,7 @@ const List = {
   },
   row(r) {
     return h('a', { class: 'vks-row', href: this.href(r.id), 'data-p': String(r.id), onclick: e => {
-      if (this.sel) { e.preventDefault(); if (!this.run) this.flipSel(r.id, e.shiftKey); return; }
+      if (this.sel) { e.preventDefault(); if (!this.queued(r.id)) this.flipSel(r.id, e.shiftKey); return; }
       if (e.ctrlKey || e.metaKey || e.shiftKey) return;
       e.preventDefault(); this.open(r.id);
     } });
@@ -1222,7 +1297,7 @@ const List = {
   },
   fill(el, r, text, now) {
     const sel = this.sel, at = (k, v) => { if (el.getAttribute(k) !== v) v === null ? el.removeAttribute(k) : el.setAttribute(k, v); };
-    at('aria-current', r.id === now ? 'true' : null); at('aria-checked', sel ? String(sel.has(r.id)) : null); at('role', sel ? 'checkbox' : null);
+    at('aria-current', r.id === now ? 'true' : null); const q = this.queued(r.id); at('data-q', q ? '' : null); at('aria-checked', sel ? String(q || sel.has(r.id)) : null); at('role', sel ? 'checkbox' : null);
     const ph = this.photo(r.id), t = num(r.m.sentAt), time = t ? sameDay(t, Date.now()) ? hm(t) : dm(t) : '', ghost = Quiet.on(r.id), sig = JSON.stringify([r.n, r.un, r.mk, text, time, r.tag, ghost, ph]);
     if (el._s === sig) return;
     el._s = sig;
@@ -1281,7 +1356,7 @@ const LIST_CSS = `
 .vks-words button:focus-visible { outline: 2px solid var(--vkui--color_stroke_accent); outline-offset: -2px; }
 button.vks-sort { padding: 0; border: 0; background: none; cursor: pointer; }
 .vks-words button, .vks-pick button, .vks-sort { transition: color .15s, background-color .15s, box-shadow .15s, opacity .15s; }
-.vks-pick { flex: 1 0 100%; overflow: hidden; display: flex; gap: 14px; align-items: center; } .vks-pick span { flex: 1; color: var(--vkui--color_text_primary); }
+.vks-pick { flex: 1 0 100%; overflow: hidden; display: flex; gap: 14px; align-items: center; } .vks-pick span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--vkui--color_text_primary); }
 .vks-pick button { padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vkui--color_text_secondary); } .vks-pick button:hover { color: var(--vkui--color_text_primary); } .vks-pick .vks-red { color: #e5736b; } .vks-pick button:disabled { opacity: .45; cursor: default; }
 .vks-row[aria-checked] { position: relative; user-select: none; } .vks-row[aria-checked]::before { content: ''; position: absolute; left: 44px; top: 38px; width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--vkui--color_icon_secondary); background: var(--vkui--color_background_content); transition: border .15s, background-color .15s, opacity .18s, scale .18s; }
 @starting-style { .vks-row[aria-checked]::before { opacity: 0; scale: .5; } }
@@ -1291,7 +1366,7 @@ button.vks-sort { padding: 0; border: 0; background: none; cursor: pointer; }
 .vks-sort select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; } .vks-sort option { color: #111; background: #fff; }
 .vks-ml { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 1px 8px 52px; scrollbar-width: thin; scrollbar-color: var(--vkui--color_icon_tertiary) transparent; }
 .vks-row { display: grid; grid-template: 'a h' 20px 'a m' 20px / 48px minmax(0, 1fr); column-gap: 12px; align-content: center; height: 64px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; color: var(--vkui--color_text_primary); text-decoration: none !important; font: 13px/20px var(--vkui--font_family_base, sans-serif); }
-.vks-row { transition: background-color .15s; content-visibility: auto; contain-intrinsic-size: auto 64px; } .vks-row[data-bye], .vks-pick[data-bye] { overflow: hidden; pointer-events: none; }
+.vks-row { transition: background-color .15s; content-visibility: auto; contain-intrinsic-size: auto 64px; } .vks-row[data-q] { opacity: .5; } .vks-row[data-bye], .vks-pick[data-bye] { overflow: hidden; pointer-events: none; }
 .vks-row:hover { background: var(--vkui--color_transparent--hover); } .vks-row[aria-current] { background: var(--vkui--color_transparent--active); } .vks-row:focus-visible { outline: 2px solid var(--vkui--color_stroke_accent); outline-offset: -2px; }
 .vks-av { grid-area: a; align-self: center; width: 48px; height: 48px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; font-size: 18px; background: var(--vkui--color_background_secondary); color: var(--vkui--color_text_secondary); }
 .vks-l1, .vks-l2 { display: flex; align-items: center; gap: 8px; min-width: 0; } .vks-l1 { grid-area: h; } .vks-l2 { grid-area: m; color: var(--vkui--color_text_secondary); }
@@ -1890,7 +1965,7 @@ const Panel = {
       this.flag('Быстрое открытие чатов', 'fast'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
       this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }),
-      h('p', { class: 'ver' }, 'Версия 0.7.1'));
+      h('p', { class: 'ver' }, 'Версия 0.8'));
   },
 
   // ── детали
@@ -1994,6 +2069,7 @@ input[type="color"] { width: 20px; height: 20px; padding: 0; border: 0; border-r
 `;
 
 // ───── запуск ─────
+Log.start();
 Net.hook();
 sheet(D, CHAT_CSS + BG_CSS + LIST_CSS);
 Look.start();

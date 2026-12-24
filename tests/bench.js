@@ -182,8 +182,12 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.evaluate(() => { window.lateClear = 0; window.failPeer = 0; fill(70); }); await p.click('button.vks-sort'); await p.click('.vks-pick >> text=Все'); await all();
     l = (await p.$$('.vks-row')).length; q = await pick(); ok(tag + ': «Все» берёт и догруженные', +q.split(' ')[1] === l - 1, [q, l]); await p.click('.vks-pick >> text=Снять');
     await p.click('.vks-row[data-p="1010"]'); await p.click('.vks-row[data-p="1029"]', { modifiers: ['Shift'] }); q = await pick(); ok(tag + ': Shift выделяет подряд', q === 'Выбрано 20', q);
-    await p.click('.vks-pick >> text=Удалить'); await p.click('.pop >> text=Удалить >> nth=-1'); await p.waitForTimeout(1300); await go(); await p.waitForSelector('.vks-pick', { timeout: 4000 }); q = +(await pick()).split(' ')[1];
-    ok(tag + ': после обновления страницы остаток отмечен', q > 5 && q < 18, q); await p.click('.vks-pick >> text=Отмена'); await p.waitForTimeout(400);
+    await p.click('.vks-pick >> text=Удалить'); await p.click('.pop >> text=Удалить >> nth=-1'); await p.waitForTimeout(900); await p.click('.vks-row[data-p="1040"]'); q = await p.evaluate(() => [document.querySelector('.vks-more').textContent, document.querySelectorAll('.vks-row[data-q]').length]); ok(tag + ': во время удаления можно выбирать', q[0] === 'Удалить ещё 1' && q[1] > 5, q);
+    await p.click('.vks-more'); await p.click('.pop >> text=Удалить >> nth=-1'); q = await pick(); ok(tag + ': добавилось в очередь', / из 21$/.test(q), q);
+    await p.evaluate(() => fetch('https://api.vk.com/method/users.get', { method: 'POST', body: new URLSearchParams({ access_token: 'СЕКРЕТ' }) }));
+    await go(); await p.waitForSelector('.vks-pick', { timeout: 4000 }); q = +(await pick()).split(' ')[1];
+    { const [d] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => vksReport())]), t = require('fs').readFileSync(await d.path(), 'utf8'), j = JSON.parse(t); ok(tag + ': отчёт пережил обновление и без личного', j.события.some(x => x[1] === 'удалён') && j.события.some(x => x[1] === 'страница') && !/СЕКРЕТ|Примеров|Чат №|Сообщение \d|Договорились|"10\d\d"/.test(t), t.slice(0, 600)); }
+    ok(tag + ': после обновления страницы остаток отмечен', q > 5 && q < 20, q); await p.click('.vks-pick >> text=Отмена'); await p.waitForTimeout(400);
     // аналитика
     const st = m => p.evaluate(async m => (await fetch('https://api.vk.com/method/' + m, { method: 'POST', body: new URLSearchParams({ events: '[]' }) })).json(), m), n1 = sent.length;
     q = [await st('statEvents.addWeb'), await st('stats.trackEvents')]; ok(tag + ': аналитика не уходит, ответ верный', sent.length === n1 && q.every(x => Array.isArray(x.response.failed_ids)), q);

@@ -119,8 +119,9 @@ const Net = {
   isLp: url => /[?&]mode=\d+/.test(url) && /[?&]version=\d+/.test(url),
   isApi: url => /\/method\/(messages|execute|batch|users|groups|account|channels)\b/.test(url),
   want(url) { return this.isLp(url) || this.isApi(url); },
-  onJson(url, j) {
+  onJson(url, j, body, t) {
     if (!j || typeof j !== 'object') return;
+    try { Log.net(url, body, j, performance.now() - t); } catch {}
     if (this.isLp(url)) {
       const id = /im(\d{1,12})(?:\?|$)/.exec(url);
       if (id) Store.start(num(id[1]));
@@ -178,19 +179,19 @@ const Net = {
         if (c && c.stop) return Promise.resolve(new Response(c.answer || '{"response":1}', { status: 200, headers: { 'content-type': 'application/json' } }));
         if (c) args = [input, { ...init, body: c.body }];
       } catch (e) { console.warn('[VERDICT ВК]', e); }
-      const pr = of.apply(this, args);
+      const t = performance.now(), pr = of.apply(this, args);
       try {
         const url = String(input && input.url || input);
-        if (Net.want(url)) pr.then(r => { if (r.ok) return r.clone().json().then(j => Net.onJson(url, j)); }).catch(() => {});
+        if (Net.want(url)) pr.then(r => { if (r.ok) return r.clone().json().then(j => Net.onJson(url, j, init && init.body, t)); }).catch(() => {});
       } catch {}
       return pr;
     };
     const X = W.XMLHttpRequest.prototype, oo = X.open, os = X.send, urls = new WeakMap();
     X.open = function (m, url) { urls.set(this, String(url)); return oo.apply(this, arguments); };
     X.send = function () {
-      const url = urls.get(this);
+      const url = urls.get(this), body = arguments[0], t = performance.now();
       if (url && Net.want(url)) this.addEventListener('load', () => {
-        try { Net.onJson(url, this.responseType === 'json' ? this.response : JSON.parse(this.responseText)); } catch {}
+        try { Net.onJson(url, this.responseType === 'json' ? this.response : JSON.parse(this.responseText), body, t); } catch {}
       });
       return os.apply(this, arguments);
     };
