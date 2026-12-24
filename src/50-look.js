@@ -121,8 +121,7 @@ const Look = {
     out.push(`${G} { transition: opacity .7s, transform .7s; } @starting-style { ${G} { opacity: 0; transform: translateY(-24px); } }`);
     if (!c.garland) out.push(`:is(${G}) { opacity: 0 !important; transform: translateY(-24px); pointer-events: none !important; ${this.noGar ? 'display: none !important;' : ''} }`);
     out.push(`.FCPanel { transition: opacity .3s, translate .3s; }${c.fc ? '' : ' .FCPanel { opacity: 0 !important; translate: 0 40px; pointer-events: none !important; }'}`);
-    const V2 = '.MEAvatar, .ConvoTitle, .ConvoMessageHeader__authorLink, .ConvoStack__author, .vks-av, .vks-nm, .vks-top b, .vks-quote b';
-    if (c.veil) out.push(`:is(${V2}) { filter: blur(7px); transition: filter .2s; } :is(${V2}):hover, :is(.ConvoListItem, .vks-row, .ConvoHeader__info):hover :is(${V2}) { filter: none; }`);
+    out.push(Veil.css());
     if (c.stk < 100) out.push(`.AttachSticker, .AttachGraffiti { zoom: ${Math.max(30, c.stk) / 100}; }`);
     out.push('::view-transition-group(root) { animation-duration: .22s; }');
     if (on) {

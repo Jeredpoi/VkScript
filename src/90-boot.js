@@ -6,6 +6,7 @@ Look.start();
 Chat.start();
 Tags.start();
 Call.start();
+Veil.start();
 Snow.start();
 List.start();
 (function who(n) {

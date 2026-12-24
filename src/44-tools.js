@@ -53,8 +53,73 @@ const Call = {
     c.callPeer = (...a) => (Cfg.v.askCall ? this.ask(num(a[0]), a[2], () => go.apply(c, a)) : go.apply(c, a));
   },
   ask(p, video, go) {
-    Tags.show(h('div', { class: 'pop', role: 'alertdialog', 'aria-label': 'Звонок' }, h('b', {}, List.title(p)),
+    Tags.show(h('div', { class: 'pop', role: 'alertdialog', 'aria-label': 'Звонок' }, h('b', { class: 'nm' }, List.title(p)),
       h('div', { class: 'line' }, h('button', { type: 'button', class: 'btn main', onclick: () => { Tags.close(); go(); } }, video ? 'Позвонить с видео' : 'Позвонить'), h('button', { type: 'button', class: 'btn', onclick: () => Tags.close() }, 'Отмена'))), ...(this.at || [innerWidth / 2 - 132, innerHeight / 3]));
     Tags.box.querySelector('.btn:not(.main)').focus({ preventScroll: true });
+  },
+};
+
+// ───── размытие личного ─────
+// Каждую часть включают отдельно. Аватарка остаётся ровным кругом: размывается то, что внутри, а у букв прячется сама буква
+const Veil = {
+  rec: null,
+  parts: {
+    vName: '.ConvoTitle__title, .ConvoTitle__author, .ConvoMessageHeader__authorLink, .ConvoMessage__authorName, .ConvoStack__authorLink, .ConvoStack__author, .ConvoListItem__author, .Reply__author, .ConvoPinnedMessage__authorLink, .ForwardedMessageNew__userName, .ForwardedMessage__link, .ServiceMessage__link, .ServiceMessage__highlight, .ConvoProfile__name, .ConvoProfileName__name, .ConvoProfileMembers__memberName, .FCConvoHeader__title, .FCThumb__title, .SearchResult__title, .SearchMessageResult__title, .SearchMessageResult__author, .SearchAllTab__importantUserName, .SearchConvoTab__importantUserName, .MentionSuggestion__name, .PeersList__rowItemTitle, .IncomingCallHeader__title, .vks-nm > span, .vks-who, .vks-top b, .vks-quote b, .lnk.chat, .names div, .pop .nm',
+    vText: '.MessageText, .ConvoPinnedMessage__text, .MultiplePinsItem__text, .Reply__content, .SearchMessageResult__text, .vks-text, .vks-quote span',
+    vList: '.ConvoListItem__text, .ConvoListItem__message:not(:has(.ConvoListItem__text)), .vks-say',
+    vAtt: 'article [class*="__attachments"], article [class*="__mediaAttachments"], article [class$="__sticker"], article [class*="__videoMessage"], .vks-atts',
+  },
+  near: '.ConvoListItem, .vks-row, .ConvoHeader__info, .ConvoHistory__messageBlock, .ConvoPinnedMessage, .MultiplePinsItem, .SearchResult, .SearchMessageResult, .ConvoProfileMembers__member, .PeersList__rowItem, .FCThumb, .MentionSuggestion, .row',
+  css() {
+    const c = Cfg.v, P = this.parts, on = Object.keys(P).filter(k => c[k]), b = Math.max(3, Math.min(20, num(c.vPow) || 6)), out = [];
+    if (!c.veil) return '';
+    const t = still.matches ? '' : 'transition: filter .2s, color .2s, scale .2s, clip-path .2s;', all = on.map(k => P[k]).join(', ');
+    // внутри размытого второй раз не размываем
+    const put = (s, r) => out.push(`:is(${s})${all ? `:not(:is(${all}) *)` : ''} { ${r} ${t} }`);
+    for (const k of on) put(P[k], k === 'vAtt' ? `filter: blur(${b * 3}px); clip-path: inset(0 round 10px);` : `filter: blur(${b * .8}px);`);
+    if (c.vAva) {
+      // увеличиваем и берём середину: по краям размытое светлеет до прозрачного
+      const z = 1 + b / 12, cut = k => (c.ava ? `inset(${50 - 50 / k}% round ${c.ava === 'soft' ? 28 / k : 0}%)` : `circle(${50 / k}%)`);
+      put('.BasicAvatar__img', `filter: blur(${b}px); scale: ${z};`);
+      put('img.vks-av, img.ava', `filter: blur(${b}px); border-radius: 0 !important; scale: ${z}; clip-path: ${cut(z)};`);
+      put('.UsersStack image, .UsersStack img', `filter: blur(${b * .7}px);`);
+      put('.BasicAvatar__noImg, span.vks-av, span.ava', 'color: transparent !important;');
+    }
+    // заголовок обрезал бы размытие по прямой
+    if (c.vName) out.push('.ConvoTitle--singleLine { overflow: visible; }');
+    if (c.vHover) {
+      const any = [all, c.vAva ? '.BasicAvatar__img, img.vks-av, img.ava, .UsersStack image, .UsersStack img' : ''].filter(Boolean).join(', '), n = ':not(#vks):not(#vks)';
+      if (any) out.push(`:is(${any}):hover${n}, :is(${this.near}):hover :is(${any})${n} { filter: none; scale: 1; }`);
+      if (c.vAva) out.push(`:is(img.vks-av, img.ava):hover${n}, :is(${this.near}):hover :is(img.vks-av, img.ava)${n} { clip-path: ${c.ava ? `inset(0% round ${c.ava === 'soft' ? 28 : 0}%)` : 'circle(50%)'}; }`);
+      if (c.vAva) out.push(`:is(${this.near}):hover :is(.BasicAvatar__noImg, span.vks-av, span.ava)${n} { color: #fff !important; }`);
+    }
+    return out.join('\n');
+  },
+  start() { W.addEventListener('keydown', e => this.key(e), true); },
+  // Сочетание — по месту клавиши, а не по букве: раскладка не важна
+  combo(e) {
+    if (/^(Control|Alt|Shift|Meta|OS)/.test(e.code) || !e.code) return '';
+    const n = e.code.replace(/^(Key|Digit)/, '').replace(/^Numpad/, 'Num ').replace(/^Arrow/, '');
+    return [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win', n].filter(Boolean).join(' + ');
+  },
+  // своё у панели и то, без чего в браузере никак
+  taken: k => /^(Alt \+ V|Ctrl \+ [ACFLNRTVWXZ]|Ctrl \+ Shift \+ [CINPRTWZ]|Alt \+ F4|(Ctrl \+ )?F5|F1[12])$/.test(k),
+  key(e) {
+    if (this.rec) {
+      const done = this.rec;
+      if (e.code === 'Tab') return done();
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.code === 'Escape') return done();
+      const k = this.combo(e);
+      if (!k || e.repeat) return;
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && !/^(Shift \+ )?F\d+$/.test(k)) return Panel.toast('Нужно с Ctrl, Alt или F-клавишей');
+      if (this.taken(k)) return Panel.toast(k + ' уже занято');
+      return done(k);
+    }
+    if (!Cfg.v.vKey || this.combo(e) !== Cfg.v.vKey) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.repeat) return;
+    Cfg.set({ veil: !Cfg.v.veil });
+    if (Panel.shown && Panel.tab === 'set') Panel.redo();
   },
 };

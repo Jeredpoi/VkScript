@@ -116,6 +116,14 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await hit('messages.send', { peer_id: P, message: 'x' }); await p.waitForTimeout(300); q.push(await p.evaluate(() => (window.acts || []).join())); push([10006, P, 10, 0]); await p.waitForTimeout(400); q.push((await held())[0]);
     ok(tag + ': ответил — отмечено прочитанным', q[0] === 1 && q[1] === 1 && q[2] === 'mark_read,201,mark_read,' + P && !q[3], q); await p.evaluate(() => { delete window.acts; });
     await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Нечиталка'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    // размытие: по частям, сила, своё сочетание
+    const bl = (s, r) => p.evaluate(([s, r]) => { const e = (r ? document.querySelector('#vks-panel').shadowRoot : document).querySelector(s), c = getComputedStyle(e); return c.filter === 'none' ? 0 : parseFloat(c.filter.slice(5)); }, [s, r]); await p.mouse.move(1000, 4);
+    await p.click('.opt:has-text("Размыть личное") .set'); await p.click('.opt:has-text("Текст сообщений")'); await p.click('.sub .opt:has-text("Имена")');
+    await p.click('.opt:has-text("Клавиши") .lnk'); await p.keyboard.press('KeyB'); await p.keyboard.press('Alt+KeyV'); q = [await p.isVisible('.box'), await p.evaluate(() => JSON.parse(localStorage['vks.cfg']).vKey || '')];
+    await p.keyboard.press('Control+Alt+KeyB'); q.push(await p.textContent('.opt:has-text("Клавиши") .lnk'), await bl('.MessageText')); await p.mouse.move(5, 5); await p.keyboard.press('Control+Alt+KeyB'); await p.waitForTimeout(400); q.push(await bl('.MessageText'), await bl('.ConvoTitle__title'), await p.isChecked('.opt:has-text("Размыть личное") .sws')); await p.screenshot({ path: `${OUT}/${tag}-18.png` });
+    ok(tag + ': своё сочетание, размыт только текст', q[0] && q[1] === '' && q[2] === 'Ctrl + Alt + B' && q[3] === 0 && q[4] > 4 && q[5] === 0 && q[6], q);
+    await p.hover('.MessageText'); await p.waitForTimeout(350); q = [await bl('.MessageText')]; await p.mouse.move(5, 5); await p.keyboard.press('Control+Alt+KeyB'); await p.waitForTimeout(300); q.push(await bl('.MessageText')); ok(tag + ': под курсором видно, выключается', q.join() === '0,0', q);
+    await p.click('.sub .opt:has-text("Имена")'); await p.click('.opt:has-text("Текст сообщений")'); await p.click('.opt:has-text("Клавиши") .ic'); await p.click('.opt:has-text("Размыть личное") .set');
     // вкладки панели стоят на месте, меняется только высота
     q = []; for (const n of ['Фон', 'Вид', 'Журнал', 'Настройки']) { await p.click('nav >> text=' + n); await p.waitForTimeout(300); q.push(await p.evaluate(() => { const r = document.querySelector('#vks-panel').shadowRoot, a = r.querySelector('nav').getBoundingClientRect(), b = r.querySelector('.box').getBoundingClientRect(); return [Math.round(a.top), b.top >= 0]; })); }
     ok(tag + ': вкладки панели на месте', q.every(x => x[0] === q[0][0] && x[1]), q);
@@ -185,8 +193,8 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     // админы, начало чата, снег, размытие, голосовые
     await p.evaluate(P => { const c = vkState.convos.get(P); c.ownerId = 201; c.members = { adminIds: new Set([202]) }; }, P); await p.keyboard.press('Alt+KeyV'); await p.click('nav >> text=Вид');
     await p.click('.opt:has-text("Снег")'); await p.click('nav >> text=Настройки'); await p.click('.opt:has-text("Размыть")'); await p.click('nav >> text=Вид'); await p.waitForTimeout(1100);
-    q = await p.evaluate(() => [!!document.querySelector('.vks-snow'), getComputedStyle(document.querySelector('.ConvoTitle')).filter, [...new Set([...document.querySelectorAll('[data-vks-adm]')].map(e => e.textContent))].sort().join()]);
-    ok(tag + ': снег, размытие', q[0] && q[1] === 'blur(7px)', q); ok(tag + ': звезда у создателя и админа', q[2].split(',').length === 2, q[2]); await p.screenshot({ path: `${OUT}/${tag}-15.png` });
+    q = await p.evaluate(() => [!!document.querySelector('.vks-snow'), getComputedStyle(document.querySelector('.ConvoTitle__title')).filter, [...new Set([...document.querySelectorAll('[data-vks-adm]')].map(e => e.textContent))].sort().join()]);
+    ok(tag + ': снег, размытие', q[0] && /^blur\(4\.8/.test(q[1]), q); ok(tag + ': звезда у создателя и админа', q[2].split(',').length === 2, q[2]); await p.screenshot({ path: `${OUT}/${tag}-15.png` });
     await p.click('.opt:has-text("Снег")'); await p.click('nav >> text=Настройки'); await p.click('.opt:has-text("Размыть")'); await p.click('nav >> text=Вид'); await p.waitForTimeout(1000); ok(tag + ': снег убран', !(await p.$('.vks-snow')));
     await p.click('nav >> text=Настройки'); await p.click('.opt:has-text("голосовые")'); const n0 = sent.length;
     await p.evaluate(() => fetch('https://api.vk.com/method/messages.markAsPlayed', { method: 'POST', body: new URLSearchParams({ peer_id: 201, cmid: 1 }) })); ok(tag + ': прослушивание не отправлено', !sent.slice(n0).some(x => x[0] === 'messages.markAsPlayed'), sent.slice(n0));

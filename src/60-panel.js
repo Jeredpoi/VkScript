@@ -5,6 +5,7 @@ const Panel = {
     this.host = h('div', { id: 'vks-panel' });
     this.root = this.host.attachShadow({ mode: 'open' });
     sheet(this.root, CHAT_CSS + PANEL_CSS + TOGGLE_CSS);
+    this.vsh = sheet(this.root, '');
     this.btn = h('button', { type: 'button', class: 'fab', title: 'VERDICT ВК (Alt+V)', 'aria-label': 'VERDICT ВК', onclick: () => this.toggle() }, icon('trash', 19), h('span', { class: 'cnt', hidden: true }));
     this.box = h('section', { class: 'box', role: 'dialog', 'aria-label': 'VERDICT ВК', tabindex: '-1', hidden: true });
     this.tst = h('div', { class: 'toast', role: 'status' });
@@ -173,6 +174,7 @@ const Panel = {
     if (!this.host) return;
     const b = Look.bg(), w = wallOf(b), t = w ? w.a : Look.tint, light = /light/.test(D.body.getAttribute('scheme') || ''), st = this.host.style;
     this.host.classList.toggle('light', light);
+    const vc = Veil.css(); if (vc !== this.vcss) this.vsh.replaceSync(this.vcss = vc);
     this.host.classList.toggle('over', !!b.k);
     this.host.classList.toggle('dr', D.documentElement.matches('[data-darkreader-mode], [data-darkreader-scheme]'));
     if (b.k && t) st.setProperty('--bg', mix(t, light ? '#ffffff' : '#17181a', light ? 8 : 9)); else st.removeProperty('--bg');
@@ -233,7 +235,7 @@ const Panel = {
       this.fold('Свой CSS', 'css', () => h('textarea', { class: 'inp code', rows: 4, spellcheck: false, 'aria-label': 'Свой CSS', onchange: e => Cfg.set({ css: e.target.value }) }, c.css)),
       this.sure('Сбросить фон и вид', () => {
         const d = structuredClone(Cfg.def);
-        for (const k of ['del', 'mine', 'edits', 'keep', 'noRead', 'noType', 'readOf', 'typeOf', 'fast', 'tpl', 'tplOn', 'askCall', 'noPlayed', 'noStat', 'tags', 'tagOf', 'sort', 'veil']) d[k] = c[k];
+        for (const k of ['del', 'mine', 'edits', 'keep', 'noRead', 'noType', 'readOf', 'typeOf', 'fast', 'tpl', 'tplOn', 'askCall', 'noPlayed', 'noStat', 'tags', 'tagOf', 'sort', 'veil', 'vName', 'vAva', 'vText', 'vList', 'vAtt', 'vPow', 'vHover', 'vKey']) d[k] = c[k];
         for (const b of [c.bg, ...Object.values(c.chatBg)]) if (b.f) Files.del(b.f).catch(() => {});
         this.save(d);
       })].filter(Boolean));
@@ -251,12 +253,30 @@ const Panel = {
   // ── настройки
   set() {
     this.body.append(
-      this.flag('Нечиталка во всех чатах', 'noRead'), this.flag('Неписалка во всех чатах', 'noType'), this.flag('Слушать голосовые незаметно', 'noPlayed'), this.flag('Размыть имена и фото', 'veil'), h('hr'),
+      this.flag('Нечиталка во всех чатах', 'noRead'), this.flag('Неписалка во всех чатах', 'noType'), this.flag('Слушать голосовые незаметно', 'noPlayed'), ...this.veil(), h('hr'),
       this.flag('Удалённые в переписке', 'del'), this.flag('И мои удалённые', 'mine'),
       this.pick('Правки', 'edits', [['chip', 'Кнопкой'], ['open', 'Сразу'], ['off', 'Скрыть']]), h('hr'),
       this.flag('Быстрое открытие чатов', 'fast'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
       h('div', { class: 'opt' }, this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }), h('span', { class: 'ver' }, 'Версия __VERSION__')));
+  },
+
+  veil() {
+    const row = this.flag('Размыть личное', 'veil');
+    // без for подпись нажимала бы первую кнопку внутри, а не тумблер
+    row.htmlFor = row.lastChild.id = 'veil';
+    row.lastChild.before(h('button', { type: 'button', class: 'lnk set', 'aria-expanded': String(!!this.f_veil), onclick: e => { e.preventDefault(); this.f_veil = !this.f_veil; this.redo(); } }, this.f_veil ? 'Свернуть' : 'Настроить'));
+    if (!this.f_veil) return [row];
+    return [row, h('div', { class: 'sub' }, this.flag('Имена', 'vName'), this.flag('Фото профилей', 'vAva'), this.flag('Текст сообщений', 'vText'), this.flag('Последнее сообщение в списке', 'vList'), this.flag('Картинки и файлы', 'vAtt'),
+      this.range('Сила', 'vPow', 3, 20, ' px'), this.flag('Показывать под курсором', 'vHover'), this.hotkey('Клавиши', 'vKey'))];
+  },
+  hotkey(n, k) {
+    const say = () => { b.textContent = Cfg.v[k] || 'Задать'; x.style.visibility = Cfg.v[k] ? '' : 'hidden'; };
+    const x = h('button', { type: 'button', class: 'ic sm', title: 'Убрать', 'aria-label': n + ': убрать', onclick: () => { Cfg.set({ [k]: '' }); say(); } }, icon('x', 12));
+    const done = v => { if (Veil.rec !== done) return; Veil.rec = null; if (v) Cfg.set({ [k]: v }); say(); };
+    const b = h('button', { type: 'button', class: 'lnk', onblur: () => done(), onclick: () => { if (Veil.rec === done) return done(); b.focus(); Veil.rec = done; b.textContent = 'Нажми сочетание'; } });
+    say();
+    return h('div', { class: 'opt' }, h('span', {}, n), h('span', { class: 'line' }, x, b));
   },
 
   // ── детали
@@ -334,6 +354,7 @@ hr { height: 1px; margin: 6px 0; border: 0; background: var(--ln); }
 .ava { flex: none; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: var(--fl); color: var(--tx2); }
 details { margin-top: 6px; } summary { cursor: pointer; color: var(--tx2); }
 .empty { margin: 34px 0; text-align: center; color: var(--tx2); } .ver { color: var(--tx2); }
+.sub { margin: 0 0 4px 1px; padding-left: 12px; box-shadow: inset 1px 0 0 var(--ln); } .set { margin-left: auto; }
 .fold { margin: 0; } .fold summary { padding: 7px 0; } .fold summary:hover { color: var(--tx); }
 .walls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0; }
 .walls button { position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 4px; } .walls img { display: block; width: 100%; height: 100%; object-fit: cover; }

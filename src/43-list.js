@@ -283,7 +283,7 @@ const List = {
     this.tools(sel, run, full, sel ? [...sel].filter(id => s.convos.has(id) && !see.has(id)).length : 0);
     if (!this.f && !Cfg.v.sort && !sel) { this.off(); return; }
     const now = peerNow();
-    const say = r => { const m = r.m, w = r.k === 'chat' && !m.isOut && m.authorId ? this.title(num(m.authorId)).split(' ')[0] + ': ' : m.isOut ? 'Вы: ' : ''; return m.kind !== 'Normal' ? '' : w + (Array.from(this.text(m).replace(/\s+/g, ' ')).slice(0, 120).join('') || 'Вложение'); };
+    const say = r => { const m = r.m, w = r.k === 'chat' && !m.isOut && m.authorId ? this.title(num(m.authorId)).split(' ')[0] : m.isOut ? 'Вы' : ''; return m.kind !== 'Normal' ? ['', ''] : [w, (Array.from(this.text(m).replace(/\s+/g, ' ')).slice(0, 120).join('') || 'Вложение')]; };
     const sig = JSON.stringify(rows.map(r => [r.id, r.n, r.un, r.mk, r.m.cmid, r.m.updatedAt, say(r), r.tag, r.id === now, !!sel && sel.has(r.id), this.queued(r.id)]).concat([[!!sel]]));
     let from = -1;
     if (!this.box || !this.box.isConnected) {
@@ -382,7 +382,7 @@ const List = {
     el._ph = ph;
     const nm = h('span', { class: 'vks-nm' }, h('span', {}, r.n));
     if (r.tag) Tags.put(nm, r.id);
-    const rest = [h('span', { class: 'vks-l1' }, nm, time ? h('time', {}, time) : null), h('span', { class: 'vks-l2' }, h('span', {}, text), r.un || r.mk ? h('i', {}, r.un ? String(r.un) : '') : null)];
+    const rest = [h('span', { class: 'vks-l1' }, nm, time ? h('time', {}, time) : null), h('span', { class: 'vks-l2' }, h('span', {}, text[0] ? [h('span', { class: text[0] === 'Вы' ? '' : 'vks-who' }, text[0]), ': '] : null, h('span', { class: 'vks-say' }, text[1])), r.un || r.mk ? h('i', {}, r.un ? String(r.un) : '') : null)];
     if (av === el.firstChild) { while (av.nextSibling) av.nextSibling.remove(); el.append(...rest); } else el.replaceChildren(av, ...rest);
   },
   off() {
