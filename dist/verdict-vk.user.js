@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.4
+// @version      0.4.1
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -839,8 +839,8 @@ const Tags = {
     const fit = () => {
       if (!box.isConnected) return;
       this.same(box);
-      const r = box.getBoundingClientRect(), over = r.top < 8 ? Math.floor(r.top - 8) : Math.ceil(Math.min(r.bottom - innerHeight + 8, r.top - 8));
-      if (over < 0 || r.bottom > innerHeight - 8 && over) { up += over; pop.style.setProperty('margin-top', -up + 'px', 'important'); }
+      const r = box.getBoundingClientRect(), over = r.top < 8 ? Math.floor(r.top - 8) : Math.ceil(Math.min(Math.max(0, r.bottom - innerHeight + 8), r.top - 8));
+      if (over) { up += over; pop.style.setProperty('margin-top', -up + 'px', 'important'); }
       if (n++ < 30) requestAnimationFrame(fit);
     };
     fit();
@@ -1577,7 +1577,7 @@ const Panel = {
       this.flag('Быстрое открытие чатов', 'fast'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
       this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }),
-      h('p', { class: 'ver' }, 'Версия 0.4'));
+      h('p', { class: 'ver' }, 'Версия 0.4.1'));
   },
 
   // ── детали

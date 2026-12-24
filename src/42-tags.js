@@ -98,8 +98,8 @@ const Tags = {
     const fit = () => {
       if (!box.isConnected) return;
       this.same(box);
-      const r = box.getBoundingClientRect(), over = r.top < 8 ? Math.floor(r.top - 8) : Math.ceil(Math.min(r.bottom - innerHeight + 8, r.top - 8));
-      if (over < 0 || r.bottom > innerHeight - 8 && over) { up += over; pop.style.setProperty('margin-top', -up + 'px', 'important'); }
+      const r = box.getBoundingClientRect(), over = r.top < 8 ? Math.floor(r.top - 8) : Math.ceil(Math.min(Math.max(0, r.bottom - innerHeight + 8), r.top - 8));
+      if (over) { up += over; pop.style.setProperty('margin-top', -up + 'px', 'important'); }
       if (n++ < 30) requestAnimationFrame(fit);
     };
     fit();

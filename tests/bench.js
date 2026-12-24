@@ -151,6 +151,11 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.click('.chat'); await p.waitForTimeout(200); q = await p.evaluate(() => [window.mark, routes.at(-1)]); ok(tag + ': переход без перезагрузки', q[0] === 1 && q[1].kind === 'ConvoRoute' && q[1].peerId === 2000000002, q);
     await p.keyboard.press('Alt+KeyV'); await p.evaluate(() => { window.acts = undefined; });
     ok(tag + ': чаты подгружаются заранее', await p.evaluate(() => warm.type === 'MessagesHistoryWarmUp' && warm.convos.length > 3 && vkFlags().vkm_skip_history_cleanup === true));
+    // места хватает — меню остаётся у курсора
+    q = await p.$eval('.ConvoListItem[data-peer-id="201"]', e => { const r = e.getBoundingClientRect(); return [r.left + 80, r.top + 20]; });
+    await p.setViewportSize({ width: 1500, height: 950 }); await p.mouse.click(...q, { button: 'right' }); await p.waitForSelector('.vks-mi'); await p.waitForTimeout(700);
+    g = await p.$eval('.ActionsMenu', e => e.getBoundingClientRect().top); ok(tag + ': меню у курсора', Math.abs(g - q[1]) < 30, [g, q[1]]);
+    await p.$eval('.RE_ContextMenu__contentWrapper', e => e.click()); await p.waitForTimeout(150);
     // чистка: выбираем, подтверждаем, удаляет сам ВК
     await p.click('button.vks-sort'); await p.waitForSelector('.vks-row[aria-checked]');
     await p.click('.vks-pick >> text=Все'); ok(tag + ': «Все» не трогает закреплённые', (await p.$$('.vks-row[aria-checked="true"]')).length === 6 && (await p.getAttribute(`.vks-row[data-p="${P}"]`, 'aria-checked')) === 'false');
