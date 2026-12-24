@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Фоны: превью в src/45-walls.js, фото — в walls/*.mp4 (ВК не пускает чужие картинки, а видео пускает).
+Видео — Mixkit, фото — Pexels, обе лицензии бесплатные. Нужны pillow и ffmpeg."""
+import base64, io, os, subprocess, tempfile, urllib.request
+from PIL import Image
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+W = [
+ ('city', 'Ночной Токио', 'v', 28687, '#f0705c'), ('city', 'Токийская башня', 'v', 20061, '#ff8a4c'), ('city', 'Улица', 'v', 20077, '#e8b56a'), ('city', 'Проспект', 'v', 49846, '#e88a4c'),
+ ('city', 'Мост', 'v', 27724, '#9fb4c4'), ('city', 'Залив', 'v', 4455, '#c9bf7a'), ('city', 'Мокрый асфальт', 'v', 4331, '#a58ad6'), ('city', 'Дождь на стекле', 'v', 2846, '#e8a04c'),
+ ('city', 'Вывески', 'v', 4447, '#e86a7a'), ('city', 'Отель', 'v', 41154, '#e8704c'), ('city', 'Фонарь', 'v', 4109, '#e8a04c'),
+ ('sky', 'Сияние', 'v', 4038, '#5cc4ac'), ('sky', 'Озеро', 'v', 4037, '#a3c25a'), ('sky', 'Гроза', 'v', 29354, '#7f9fe0'), ('sky', 'Звёздный дождь', 'v', 14468, '#c096d0'),
+ ('sky', 'Галактика', 'v', 1610, '#a9b4d0'), ('sky', 'Горы', 'v', 4148, '#8fa4d8'), ('sky', 'Луна', 'v', 4433, '#c4c0ae'), ('sky', 'Кровавая луна', 'v', 4080, '#e0705c'), ('sky', 'Закат', 'v', 4119, '#e8944c'),
+ ('calm', 'Дымка', 'v', 50956, '#a9b8c0'), ('calm', 'Тёмная вода', 'v', 1965, '#8fa8b0'), ('calm', 'Золотая вода', 'v', 27753, '#d8a85c'),
+ ('cars', 'BMW M5', 'p', 17888840, '#4cb8b0'), ('cars', 'Mercedes', 'p', 27517027, '#e8944c'), ('cars', 'Nissan 370Z', 'p', 919073, '#e8604c'), ('cars', 'Huracán', 'p', 27968215, '#c0c4cc'),
+ ('cars', 'Lancer Evolution', 'p', 12590851, '#e85c5c'), ('cars', 'Заправка', 'p', 13010595, '#8f84e8'), ('cars', 'Сходка', 'p', 9661473, '#e85c6c'), ('cars', 'Aventador', 'p', 8664298, '#b8bcc4'),
+ ('cars', 'Огни трассы', 'v', 4067, '#c08ad0'), ('cars', 'За рулём', 'v', 42039, '#d8a85c'), ('cars', 'Мотоцикл', 'v', 4136, '#e8944c'),
+]
+def get(u):
+    return urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'}), timeout=30).read()
+out = ['// ───── список фонов ─────', '// Файл собирает tools/walls.py: раздел, название, вид (v — видео Mixkit, p — фото из walls/), id, акцент, превью', 'const WALLS = [']
+for cat, name, k, i, acc in W:
+    u = f'https://assets.mixkit.co/videos/{i}/{i}-thumb-360-0.jpg' if k == 'v' else f'https://images.pexels.com/photos/{i}/pexels-photo-{i}.jpeg?auto=compress&cs=tinysrgb&w=1920'
+    im = Image.open(io.BytesIO(get(u))).convert('RGB')
+    def crop(w, h):
+        r = max(w / im.width, h / im.height); b = im.resize((round(im.width * r), round(im.height * r)), Image.LANCZOS)
+        x, y = (b.width - w) // 2, (b.height - h) // 2
+        return b.crop((x, y, x + w, y + h))
+    if k == 'p' and not os.path.exists(f'{ROOT}/walls/{i}.mp4'):
+        with tempfile.TemporaryDirectory() as t:
+            crop(1920, 1080).save(t + '/a.png')
+            subprocess.run(["ffmpeg", '-y', '-loglevel', 'error', '-i', t + '/a.png', '-frames:v', '1', '-c:v', 'libx264', '-crf', '21', '-preset', 'veryslow', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', f'{ROOT}/walls/{i}.mp4'], check=True)
+    b = io.BytesIO(); crop(256, 144).save(b, 'WEBP', quality=62, method=6)
+    out.append(f"  {{ c: '{cat}', n: '{name}', k: '{k}', id: {i}, a: '{acc}', t: '{base64.b64encode(b.getvalue()).decode()}' }},")
+out.append('];')
+open(f'{ROOT}/src/45-walls.js', 'w').write('\n'.join(out) + '\n')
