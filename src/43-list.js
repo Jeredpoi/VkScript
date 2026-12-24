@@ -66,6 +66,8 @@ const List = {
       h('div', { class: 'names' }, ids.map(id => h('div', {}, this.title(id)))),
       h('p', {}, 'Переписка сотрётся только у тебя. Вернуть её нельзя.', ids.some(id => KINDS[s.convos.get(id).kind] === 'chat') ? ' Из бесед ты не выйдешь.' : ''),
       h('div', { class: 'line' }, h('button', { type: 'button', class: 'btn red', onclick: () => { Tags.close(); this.wipe(ids); } }, 'Удалить'), h('button', { type: 'button', class: 'btn', onclick: () => Tags.close() }, 'Отмена'))), r.left, r.bottom + 6);
+    // фокус на «Отмена»: Esc закрывает окно, Enter не удаляет по ошибке
+    Tags.box.querySelector('.btn:not(.red)').focus({ preventScroll: true });
   },
   async wipe(ids) {
     const run = this.run = { i: 0, n: ids.length };
@@ -119,11 +121,12 @@ const List = {
     if (!ok) { this.off(); if (this.bar) this.bar.remove(); return; }
     const words = [...FILTERS, ...Tags.used().map(n => ['t:' + n, n])], sel = this.sel, run = this.run;
     if (!words.some(w => w[0] === this.f)) this.f = '';
-    const bs = JSON.stringify([words, this.f, Cfg.v.sort, Cfg.v.tags, sel && sel.size, run]);
+    const can = sel ? this.pick(this.rows(s)).filter(r => !r.maj && r.id !== Store.uid) : [], full = !!can.length && can.every(r => sel.has(r.id));
+    const bs = JSON.stringify([words, this.f, Cfg.v.sort, Cfg.v.tags, sel && sel.size, run, full]);
     if (!this.bar || this.bar._s !== bs || !this.bar.nextSibling || ![items, this.box].includes(this.bar.nextSibling)) {
       const say = (n, f, x) => h('button', { type: 'button', onclick: f, ...x }, n);
       const tools = !sel ? null : h('div', { class: 'vks-pick' }, ...(run ? [h('span', {}, `Удаляю ${run.i} из ${run.n}`), say('Остановить', () => { this.run = null; this.sync(); })]
-        : [h('span', {}, `Выбрано ${sel.size}`), say('Все', () => { const l = this.pick(this.rows(this.state())).filter(r => !r.maj && r.id !== Store.uid); const all = l.every(r => sel.has(r.id)); for (const r of l) all ? sel.delete(r.id) : sel.add(r.id); this.sync(); }, { title: 'Кроме закреплённых и Избранного' }),
+        : [h('span', {}, `Выбрано ${sel.size}`), say(full ? 'Снять' : 'Все', () => { for (const r of this.pick(this.rows(this.state())).filter(r => !r.maj && r.id !== Store.uid)) full ? sel.delete(r.id) : sel.add(r.id); this.sync(); }, { title: 'Кроме закреплённых и Избранного' }),
           say('Удалить', e => this.ask(e), { class: 'vks-red', disabled: !sel.size }), say('Отмена', () => this.unchoose())]));
       const bar = h('div', { class: 'vks-lb' },
         h('div', { class: 'vks-words' }, words.map(([k, n]) => h('button', { type: 'button', 'aria-pressed': String(this.f === k), css: k.startsWith('t:') ? { '--vks-tc': Cfg.v.tags[n] } : {}, onclick: () => { this.f = this.f === k ? '' : k; this.top = true; this.sync(); } }, n))),
@@ -135,7 +138,7 @@ const List = {
     }
     if (!this.f && !Cfg.v.sort && !sel) { this.off(); return; }
     const rows = this.pick(this.rows(s)), now = peerNow();
-    const say = r => { const m = r.m, w = r.k === 'chat' && !m.isOut && m.authorId ? this.title(num(m.authorId)).split(' ')[0] + ': ' : m.isOut ? 'Вы: ' : ''; return m.kind !== 'Normal' ? '' : w + (plain(m.text).replace(/\s+/g, ' ').slice(0, 120) || 'Вложение'); };
+    const say = r => { const m = r.m, w = r.k === 'chat' && !m.isOut && m.authorId ? this.title(num(m.authorId)).split(' ')[0] + ': ' : m.isOut ? 'Вы: ' : ''; return m.kind !== 'Normal' ? '' : w + (Array.from(plain(m.text).replace(/\s+/g, ' ')).slice(0, 120).join('') || 'Вложение'); };
     const sig = JSON.stringify(rows.map(r => [r.id, r.n, r.un, r.mk, r.m.cmid, r.m.updatedAt, say(r), r.tag, r.id === now, !!sel && sel.has(r.id), Quiet.on(r.id)]).concat([[!!sel]]));
     if (!this.box || !this.box.isConnected) {
       this.off();
@@ -151,7 +154,7 @@ const List = {
     const fade = this.top;
     this.top = false;
     this.box.replaceChildren(...rows.map(r => {
-      const ph = this.photo(r.id), letter = () => h('span', { class: 'vks-av' }, r.n.slice(0, 1).toUpperCase()), t = num(r.m.sentAt);
+      const ph = this.photo(r.id), letter = () => h('span', { class: 'vks-av' }, (Array.from(r.n)[0] || '').toUpperCase()), t = num(r.m.sentAt);
       const nm = h('span', { class: 'vks-nm' }, h('span', {}, r.n));
       if (r.tag) Tags.put(nm, r.id);
       if (Quiet.on(r.id)) nm.setAttribute('data-vks-ghost', '');
@@ -197,8 +200,9 @@ const LIST_CSS = `
 .ConvoList[data-vks-own] { position: relative; }
 .ConvoList[data-vks-own] .ConvoList__items { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .vks-lb { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; padding: 2px 12px 4px 20px; font: 13px/18px var(--vkui--font_family_base, sans-serif); }
-.vks-words { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 14px; }
-.vks-words button { flex: none; padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vks-tc, var(--vkui--color_text_secondary)); }
+.vks-words { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 14px; max-height: 98px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--vkui--color_icon_tertiary) transparent; }
+.vks-tpl svg { display: block; }
+.vks-words button { flex: none; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vks-tc, var(--vkui--color_text_secondary)); }
 .vks-words button:hover { color: var(--vks-tc, var(--vkui--color_text_primary)); }
 .vks-words button[aria-pressed="true"] { color: var(--vks-tc, var(--vkui--color_text_primary)); box-shadow: inset 0 -2px 0 currentColor; }
 .vks-words button:focus-visible { outline: 2px solid var(--vkui--color_stroke_accent); outline-offset: -2px; }

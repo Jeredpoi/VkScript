@@ -69,7 +69,7 @@ const Chat = {
     Store.subs.push(() => this.plan());
     Cfg.subs.push(() => { for (const pc of Store.peers.values()) pc.sorted = null; this.plan(); });
   },
-  plan() { if (!this.timer) this.timer = setTimeout(() => { this.timer = 0; List.plan(); try { this.sync(); Tags.sync(); } catch (e) { console.warn('[VERDICT ВК]', e); } }, 60); },
+  plan() { if (!this.timer) this.timer = setTimeout(() => { this.timer = 0; List.plan(); try { this.sync(); Tags.sync(); Tpl.sync(); Call.sync(); } catch (e) { console.warn('[VERDICT ВК]', e); } }, 60); },
   // Номер сообщения берём у самого ВК — из свойств его компонента: в вёрстке без пузырей номера нет
   who(art) {
     const had = this.info.get(art);
@@ -155,7 +155,8 @@ const Chat = {
       full ? View.versions(ed) : null));
     if (gone && gone.length) {
       const few = all || gone.length <= 4 ? gone : gone.slice(-3);
-      if (few.length < gone.length) kids.push(h('button', { type: 'button', class: 'vks-chip vks-red', onclick: () => flip(key) }, `ещё ${gone.length - few.length} ${plural(gone.length - few.length, 'удалённое', 'удалённых', 'удалённых')}`));
+      if (few.length < gone.length) kids.push(h('button', { type: 'button', class: 'vks-chip vks-red', onclick: () => flip(key) }, `ещё ${gone.length - few.length} ${plural(gone.length - few.length, 'удалённое', 'удалённые', 'удалённых')}`));
+      else if (gone.length > 4) kids.push(h('button', { type: 'button', class: 'vks-chip', onclick: () => flip(key) }, 'свернуть'));
       for (const m of few) kids.push(h('div', { class: 'vks-ghost' + (m.o ? ' vks-mine' : '') }, h('div', { class: 'vks-top' }, h('b', {}, Store.name(m.a)), h('time', {}, hm(m.t)), View.deleted(m)), View.body(m)));
     }
     const out = art.classList.contains('ConvoHistory__messageBlock--out');

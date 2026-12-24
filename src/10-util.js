@@ -29,6 +29,8 @@ const ICONS = {
   nopen: 'M4 4l16 16M13.500 7L16.500 4 20 7.500l-3 3M10.500 10L5 15.500 4 20l4.500-1L14 13.500',
   user: 'M12 12.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM5.500 19c1-3 3.500-4 6.500-4s5.500 1 6.500 4',
   card: 'M4 4.500h16v15H4zM12 12a2.300 2.300 0 1 0 0-4.600 2.300 2.300 0 0 0 0 4.600zM8 16.500c.7-1.600 2.200-2.200 4-2.200s3.300.6 4 2.200',
+  tpl: 'M5 5h14v11h-7l-4 3.500V16H5zM8.500 9h7M8.500 12h4.500',
+  kind: 'M4 6h16M7 12h10M10 18h4',
   check: 'M4 6.500l1.500 1.500L8.500 5M4 15.500l1.500 1.500 3-3M12 7h8M12 16h8',
   read: 'M3 12.500l4 4L15.500 8M11 15.500l1 1L20.500 8',
   sort: 'M8 5v14M4.5 15.5L8 19l3.5-3.5M16 19V5M12.5 8.5L16 5l3.5 3.5',
@@ -96,12 +98,18 @@ const Cfg = {
     theme: '', accent: '', bg: { k: '' }, chatBg: {}, bgWhere: 'page', dim: 35, blur: 0, solid: 82, speed: 25,
     font: '', size: 0, radius: -1, bubIn: '', bubOut: '', ava: '', width: 0, garland: true, css: '',
     del: true, mine: false, edits: 'chip', keep: 30, noRead: false, noType: false, readOf: {}, typeOf: {}, fast: true, tags: {}, tagOf: {}, sort: '',
+    tpl: [], tplOn: true, askCall: true,
   },
   v: null, subs: [],
   load() {
     let s = {};
     try { s = JSON.parse(localStorage.getItem('vks.cfg') || '{}') || {}; } catch {}
     const v = this.v = { ...structuredClone(this.def), ...s };
+    // мусор в хранилище: вместо объекта — пустой объект, иначе скрипт падает при загрузке
+    const obj = x => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
+    for (const k of ['readOf', 'typeOf', 'tags', 'tagOf', 'chatBg']) v[k] = obj(v[k]);
+    v.bg = obj(v.bg);
+    v.tpl = Array.isArray(v.tpl) ? v.tpl.filter(x => typeof x === 'string' && x) : [];
     // 0.1: рисованные фоны и часть тем убраны — ставим близкие
     const was = { aurora: 4038, sunset: 4119, deep: 1965, lava: 27753, forest: 4037, berry: 4331, fog: 50956, gold: 27753, snow: 14468, stars: 1610 };
     const fix = b => (b.k === 'set' ? { k: 'wall', id: was[b.id] || 4038 } : b);
@@ -109,7 +117,7 @@ const Cfg = {
     if (v.motion === false && s.speed == null) v.speed = 0;
     delete v.motion;
     v.bg = fix(v.bg);
-    for (const p in v.chatBg) v.chatBg[p] = fix(v.chatBg[p]);
+    for (const p in v.chatBg) v.chatBg[p] = fix(obj(v.chatBg[p]));
     if (v.theme === 'sakura') v.theme = 'plum';
   },
   set(patch) {

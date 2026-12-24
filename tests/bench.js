@@ -1,5 +1,5 @@
 // Проверки. node tests/bench.js <папка для снимков>, что нужно для запуска — в tests/stand.js
-const { chromium } = require('playwright'), { open, png, P } = require('./stand');
+const { chromium } = require('playwright'), { open, png, P, ME } = require('./stand');
 const OUT = process.argv[2] || '.';
 let bad = 0;
 const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === undefined ? '' : JSON.stringify(x)); if (!v) bad++; };
@@ -151,6 +151,22 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.click('.chat'); await p.waitForTimeout(200); q = await p.evaluate(() => [window.mark, routes.at(-1)]); ok(tag + ': переход без перезагрузки', q[0] === 1 && q[1].kind === 'ConvoRoute' && q[1].peerId === 2000000002, q);
     await p.keyboard.press('Alt+KeyV'); await p.evaluate(() => { window.acts = undefined; });
     ok(tag + ': чаты подгружаются заранее', await p.evaluate(() => warm.type === 'MessagesHistoryWarmUp' && warm.convos.length > 3 && vkFlags().vkm_skip_history_cleanup === true));
+    // «Мне»: упоминание, ответ на моё; своё и чужое не попадают
+    const T0 = Math.floor(Date.now() / 1000), put = (c, s, ex, a) => push([10004, c, ex.o ? 2 : 0, 9100 + c, P + 1, T0, s, { from: ex.from }, a || {}, 0, 9100 + c, 0]);
+    put(40, 'моё', { from: String(ME), o: 1 }); put(41, 'ответ мне', { from: '204' }, { reply: '{"conversation_message_id":40}' }); put(42, `[id${ME}|Ты], глянь https://example.com`, { from: '204' }); put(43, 'мимо', { from: '204' }); await p.waitForTimeout(500);
+    await p.keyboard.press('Alt+KeyV'); await p.click('nav >> text=Журнал'); await p.click('.bar >> text="Все"'); await p.click('.bar >> text=Мне'); await p.waitForTimeout(400);
+    q = await txt('.list .row .vks-text'); ok(tag + ': «Мне»', q.length === 2 && q.some(x => x.includes('ответ мне')) && q.some(x => x.startsWith('Ты, глянь')), q); await p.screenshot({ path: `${OUT}/${tag}-13.png` });
+    put(44, `[id${ME}|Ты], ещё`, { from: '204' }); push([10004, 45, 0, 9145, 201, T0, `[id${ME}|Ты], в личке`, { from: '201' }, {}, 0, 9145, 0]); await p.waitForTimeout(700);
+    q = await txt('.list .row .vks-text'); ok(tag + ': «Мне» пополняется, личка тоже', q.length === 4 && q.includes('Ты, ещё') && q.includes('Ты, в личке'), q);
+    await p.selectOption('.knd select', 'link'); await p.waitForTimeout(300); q = await txt('.list .row .vks-text'); ok(tag + ': отбор по ссылкам', q.length === 1 && q[0].includes('глянь'), q); await p.selectOption('.knd select', '');
+    await p.fill('.bar .inp', 'нет такого'); await p.keyboard.press('Escape'); ok(tag + ': Esc сначала чистит поиск', (await p.inputValue('.bar .inp')) === '' && await p.isVisible('.box')); await p.click('.bar >> text=Удалённые'); await p.keyboard.press('Alt+KeyV');
+    // шаблоны
+    await p.click('.vks-tpl'); await p.fill('.tpl textarea', 'Привет 😀\nкак дела?'); await p.keyboard.press('Enter'); await p.waitForSelector('.tpls'); await p.waitForTimeout(200); await p.screenshot({ path: `${OUT}/${tag}-14.png` });
+    await p.fill('.tpl textarea', 'второй'); await p.keyboard.press('Enter'); await p.keyboard.type('черновик'); await p.hover('.tpls > div:last-child'); await p.click('.tpls > div:last-child .ic'); ok(tag + ': черновик шаблона цел', (await p.inputValue('.tpl textarea')) === 'черновик' && (await p.$$('.tpls > div')).length === 1);
+    await p.click('.tpls button'); await p.waitForTimeout(200); q = await p.evaluate(() => [document.querySelector('.ComposerInput__input').innerText.trim(), window.pasted]); ok(tag + ': шаблон вставлен', q[0] === 'Привет 😀\nкак дела?' && q[1] === 1, q);
+    // звонок
+    await p.evaluate(() => calls.callPeer(201, 'profile', false)); await p.click('.pop >> text=Отмена'); await p.waitForTimeout(200); ok(tag + ': звонок без согласия не идёт', !(await p.evaluate(() => window.called)));
+    await p.evaluate(() => calls.callPeer(201, 'profile', true)); await p.click('.pop >> text=Позвонить с видео'); q = await p.evaluate(() => window.called); ok(tag + ': звонок после согласия', q && q.length === 1 && q[0].join() === '201,profile,true', q); await p.waitForTimeout(200);
     // места хватает — меню остаётся у курсора
     q = await p.$eval('.ConvoListItem[data-peer-id="201"]', e => { const r = e.getBoundingClientRect(); return [r.left + 80, r.top + 20]; });
     await p.setViewportSize({ width: 1500, height: 950 }); await p.mouse.click(...q, { button: 'right' }); await p.waitForSelector('.vks-mi'); await p.waitForTimeout(700);
@@ -159,7 +175,7 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     // чистка: выбираем, подтверждаем, удаляет сам ВК
     await p.click('button.vks-sort'); await p.waitForSelector('.vks-row[aria-checked]');
     await p.click('.vks-pick >> text=Все'); ok(tag + ': «Все» не трогает закреплённые', (await p.$$('.vks-row[aria-checked="true"]')).length === 6 && (await p.getAttribute(`.vks-row[data-p="${P}"]`, 'aria-checked')) === 'false');
-    await p.click('.vks-pick >> text=Все'); await p.click('.vks-row[data-p="204"]'); await p.click('.vks-row[data-p="-300"]'); await p.click('.vks-row[data-p="201"]');
+    await p.click('.vks-pick >> text=Снять'); await p.click('.vks-row[data-p="204"]'); await p.click('.vks-row[data-p="-300"]'); await p.click('.vks-row[data-p="201"]');
     await p.click('.vks-pick >> text=Удалить'); await p.screenshot({ path: `${OUT}/${tag}-10.png` });
     ok(tag + ': до подтверждения ничего не удалено', !(await p.evaluate(() => window.acts)) && (await txt('.pop .names div')).length === 3);
     await p.click('.pop >> text=Отмена'); ok(tag + ': отмена', !(await p.evaluate(() => window.acts)));

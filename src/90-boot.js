@@ -4,6 +4,7 @@ sheet(D, CHAT_CSS + BG_CSS + LIST_CSS);
 Look.start();
 Chat.start();
 Tags.start();
+Call.start();
 List.start();
 (function who(n) {
   const id = num(W.vk && W.vk.id);

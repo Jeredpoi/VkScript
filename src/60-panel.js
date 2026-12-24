@@ -12,7 +12,13 @@ const Panel = {
     D.body.append(this.host);
     this.skin();
     // набор в полях панели не должен срабатывать горячими клавишами ВК
-    for (const e of ['keydown', 'keyup', 'keypress', 'paste']) this.root.addEventListener(e, x => { if (x.key === 'Escape' && e === 'keydown') Tags.box ? Tags.close() : this.toggle(false); x.stopPropagation(); });
+    for (const e of ['keydown', 'keyup', 'keypress', 'paste']) this.root.addEventListener(e, x => {
+      if (x.key === 'Escape' && e === 'keydown') {
+        const t = x.target;
+        if (Tags.box) Tags.close(); else if (t.type === 'search' && t.value) { x.preventDefault(); t.value = ''; t.dispatchEvent(new Event('input')); } else this.toggle(false);
+      }
+      x.stopPropagation();
+    });
     D.addEventListener('keydown', e => { if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyV') { e.preventDefault(); this.toggle(); } }, true);
     let t = 0;
     Store.subs.push((_, del) => {
@@ -30,15 +36,20 @@ const Panel = {
     if (on === this.shown) return;
     this.shown = on;
     this.box.hidden = !on;
-    this.btn.classList.toggle('on', on);
+    this.btn.classList.toggle('on', on); this.btn.tabIndex = on ? -1 : 0;
     if (on) { this.here = !!peerNow(); this.render(); this.box.focus({ preventScroll: true }); }
     else this.btn.focus({ preventScroll: true });
   },
   render() {
     const T = [['log', 'Журнал'], ['wall', 'Фон'], ['look', 'Вид'], ['set', 'Настройки']];
     this.body = h('div', { class: 'body' });
+    const step = e => {
+      const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0, i = T.findIndex(x => x[0] === this.tab);
+      if (!d) return;
+      this.tab = T[(i + d + T.length) % T.length][0]; this.render(); this.box.querySelector('[aria-selected="true"]').focus();
+    };
     this.box.replaceChildren(
-      h('header', {}, h('nav', { role: 'tablist' }, T.map(([k, n]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(this.tab === k), onclick: () => { this.tab = k; this.render(); move(this.body, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], 160); } }, n))),
+      h('header', {}, h('nav', { role: 'tablist', onkeydown: step }, T.map(([k, n]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(this.tab === k), onclick: () => { this.tab = k; this.render(); this.box.querySelector('[aria-selected="true"]').focus(); move(this.body, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], 160); } }, n))),
         h('button', { type: 'button', class: 'ic', 'aria-label': 'Закрыть', onclick: () => this.toggle(false) }, icon('x'))),
       this.body);
     this[this.tab]();
@@ -51,10 +62,12 @@ const Panel = {
     if (!p) this.here = false;
     let t = 0;
     this.listEl = h('div', { class: 'list' });
+    const type = h('label', { class: 'ic knd' + (this.type ? ' on' : ''), title: 'Вложения' }, icon('kind', 18), h('select', { 'aria-label': 'Вложения', onchange: e => { this.type = e.target.value; type.classList.toggle('on', !!this.type); this.load(true); } },
+      [['', 'Любые сообщения'], ['photo', 'С фото'], ['video', 'С видео'], ['voice', 'Голосовые'], ['doc', 'С файлами'], ['link', 'Со ссылками']].map(([k, n]) => h('option', { value: k, selected: (this.type || '') === k }, n))));
     this.body.append(h('div', { class: 'bar' },
-      h('div', { class: 'line' }, this.seg([['d', 'Удалённые'], ['e', 'Изменённые']], this.kind, v => { this.kind = v; this.load(true); }),
-      p ? this.seg([[true, 'Этот чат'], [false, 'Все']], this.here, v => { this.here = v; this.load(true); }) : null),
-      h('input', { type: 'search', class: 'inp', placeholder: 'Текст, автор или чат', 'aria-label': 'Поиск по журналу', value: this.q, oninput: e => { this.q = e.target.value; clearTimeout(t); t = setTimeout(() => this.load(true), 200); } })),
+      h('div', { class: 'line' }, this.seg([['d', 'Удалённые'], ['e', 'Изменённые'], ['m', 'Мне']], this.kind, v => { this.kind = v; this.load(true); }), type),
+      h('div', { class: 'line' }, h('input', { type: 'search', class: 'inp', placeholder: 'Текст, автор или чат', 'aria-label': 'Поиск по журналу', value: this.q, oninput: e => { this.q = e.target.value; clearTimeout(t); t = setTimeout(() => this.load(true), 200); } }),
+      p ? this.seg([[true, 'Этот чат'], [false, 'Все']], this.here, v => { this.here = v; this.load(true); }) : null)),
       this.listEl);
     this.load(true);
   },
@@ -62,27 +75,28 @@ const Panel = {
     const seq = ++this.seq, el = this.listEl, kind = this.kind, step = 50;
     if (reset) this.want = step;
     if (next) this.want += step;
-    const rows = await Store.list(kind, { peer: this.here ? peerNow() : 0, q: this.q, limit: this.want });
+    if (kind === 'm' && !Store.me) el.replaceChildren(h('p', { class: 'empty' }, 'Ищу…'));
+    const rows = await Store.list(kind, { peer: this.here ? peerNow() : 0, q: this.q, type: this.type, limit: this.want });
     if (seq !== this.seq || !el.isConnected) return;
     const top = this.body.scrollTop, out = [];
     let day = '';
     for (const m of rows) {
-      const d = dayName(m[kind]);
+      const d = dayName(kind === 'm' ? m.t : m[kind]);
       if (d !== day) out.push(h('h3', {}, day = d));
       out.push(this.row(m, kind));
     }
-    if (!rows.length) out.push(h('p', { class: 'empty' }, this.q ? 'Ничего не нашлось' : kind === 'd' ? 'Удалённых пока нет' : 'Изменённых пока нет'));
+    if (!rows.length) out.push(h('p', { class: 'empty' }, this.q || this.type ? 'Ничего не нашлось' : kind === 'm' ? 'Тебя пока не упоминали и не отвечали тебе' : (kind === 'd' ? 'Удалённых' : 'Изменённых') + (this.here && peerNow() ? ' в этом чате' : '') + ' пока нет'));
     else if (rows.length >= this.want) out.push(h('button', { type: 'button', class: 'lnk wide', onclick: () => this.load(false, true) }, 'Показать ещё'));
     el.replaceChildren(...out);
     this.body.scrollTop = reset ? 0 : top;
   },
   row(m, kind) {
     const ph = Store.photo(m.a), nm = Store.name(m.a);
-    const letter = () => h('span', { class: 'ava' }, nm.slice(0, 1).toUpperCase());
+    const letter = () => h('span', { class: 'ava' }, (Array.from(nm)[0] || '').toUpperCase());
     return h('article', { class: 'row' },
       ph ? h('img', { class: 'ava', src: ph, alt: '', loading: 'lazy', onerror() { this.replaceWith(letter()); } }) : letter(),
       h('div', { class: 'in' },
-        h('div', { class: 'vks-top' }, h('b', {}, nm), h('time', {}, when(m.t)), kind === 'd' ? View.deleted(m) : h('span', { class: 'vks-sub' }, 'изменено ' + when(m.e))),
+        h('div', { class: 'vks-top' }, h('b', {}, nm), h('time', {}, when(m.t)), kind === 'e' ? h('span', { class: 'vks-sub' }, 'изменено ' + when(m.e)) : m.d ? View.deleted(m) : null),
         !this.here ? h('button', { type: 'button', class: 'lnk chat', title: 'Перейти к сообщению', onclick: () => this.jump(m) }, List.title(m.p)) : null,
         kind === 'e' ? View.versions(m) : View.body(m),
         kind === 'd' && m.v && m.v.length ? h('details', {}, h('summary', {}, 'До удаления меняли'), View.versions(m)) : null),
@@ -121,7 +135,7 @@ const Panel = {
     const b = Look.bg(), w = wallOf(b), t = w ? w.a : Look.tint, light = /light/.test(D.body.getAttribute('scheme') || ''), st = this.host.style;
     this.host.classList.toggle('over', !!b.k);
     if (b.k && t) st.setProperty('--bg', mix(t, light ? '#ffffff' : '#17181a', light ? 8 : 9)); else st.removeProperty('--bg');
-    const c = Cfg.v, th = (THEMES.find(x => x.id === c.theme).c || [])[5], bw = wallOf(c.bg), a = isHex(c.accent) ? c.accent : bw ? bw.a : th;
+    const c = Cfg.v, th = ((THEMES.find(x => x.id === c.theme) || {}).c || [])[5], bw = wallOf(c.bg), a = isHex(c.accent) ? c.accent : bw ? bw.a : th;
     if (a) st.setProperty('--ac', readable(a, light)); else st.removeProperty('--ac');
   },
 
@@ -139,6 +153,7 @@ const Panel = {
     if (!this.cat) this.cat = w ? w.c : 'city';
     const file = h('input', { type: 'file', accept: 'image/*,video/mp4,video/webm', hidden: true, onchange: async () => {
       const f = file.files[0];
+      file.value = '';
       if (!f) return;
       const id = 'bg' + Date.now();
       try { await Files.put(id, await this.shrink(f)); setBg({ k: 'file', f: id, n: f.name }); } catch { this.toast('Не получилось сохранить файл'); }
@@ -159,7 +174,7 @@ const Panel = {
 
   // ── вид
   look() {
-    const c = Cfg.v, bw = wallOf(c.bg), std = bw ? bw.a : (THEMES.find(t => t.id === c.theme).c || [])[5] || '#529ef4';
+    const c = Cfg.v, bw = wallOf(c.bg), std = bw ? bw.a : ((THEMES.find(t => t.id === c.theme) || {}).c || [])[5] || '#529ef4';
     const flat = !!D.querySelector('.ConvoHistory__messageBlock--withoutBubbles');
     this.body.append(...[
       h('div', { class: 'themes' }, THEMES.map(t => h('button', { type: 'button', 'aria-pressed': String(c.theme === t.id), onclick: () => this.save({ theme: t.id }) },
@@ -174,7 +189,7 @@ const Panel = {
       this.fold('Свой CSS', 'css', () => h('textarea', { class: 'inp code', rows: 4, spellcheck: false, 'aria-label': 'Свой CSS', onchange: e => Cfg.set({ css: e.target.value }) }, c.css)),
       this.sure('Сбросить фон и вид', () => {
         const d = structuredClone(Cfg.def);
-        for (const k of ['del', 'mine', 'edits', 'keep', 'noRead', 'noType', 'readOf', 'typeOf', 'fast', 'tags', 'tagOf', 'sort']) d[k] = c[k];
+        for (const k of ['del', 'mine', 'edits', 'keep', 'noRead', 'noType', 'readOf', 'typeOf', 'fast', 'tpl', 'tplOn', 'askCall', 'tags', 'tagOf', 'sort']) d[k] = c[k];
         for (const b of [c.bg, ...Object.values(c.chatBg)]) if (b.f) Files.del(b.f).catch(() => {});
         this.save(d);
       })].filter(Boolean));
@@ -195,7 +210,7 @@ const Panel = {
       this.flag('Нечиталка во всех чатах', 'noRead'), this.flag('Неписалка во всех чатах', 'noType'), h('hr'),
       this.flag('Удалённые в переписке', 'del'), this.flag('И мои удалённые', 'mine'),
       this.pick('Правки', 'edits', [['chip', 'Кнопкой'], ['open', 'Сразу'], ['off', 'Скрыть']]), h('hr'),
-      this.flag('Быстрое открытие чатов', 'fast'),
+      this.flag('Быстрое открытие чатов', 'fast'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
       this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }),
       h('p', { class: 'ver' }, 'Версия __VERSION__'));
@@ -244,9 +259,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; cursor: pointer; text-align: left; }
 :focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; } .box:focus { outline: none; }
 .fab { position: fixed; left: 8px; bottom: 8px; z-index: 2147483000; display: flex; align-items: center; gap: 4px; min-width: 32px; height: 32px; padding: 0 7px; border-radius: 6px; color: var(--tx2); }
-.fab:hover { color: var(--tx); background: var(--fl); } .fab.on { display: none; }
+.fab:hover { color: var(--tx); background: var(--fl); } .fab.on { opacity: 0; pointer-events: none; }
 .cnt { font-variant-numeric: tabular-nums; color: var(--tx); }
-.fab { transition: background .15s, color .15s; } .over .fab { background: var(--bg); color: var(--tx); box-shadow: 0 0 0 1px var(--ln); }
+.fab { transition: background .15s, color .15s, opacity .15s; } .over .fab { background: var(--bg); color: var(--tx); box-shadow: 0 0 0 1px var(--ln); }
 .box { transform-origin: 0 100%; transition: opacity .16s, transform .2s cubic-bezier(.2,.7,.3,1), display .2s allow-discrete; } .box[hidden] { opacity: 0; transform: translateY(12px) scale(.97); }
 @starting-style { .box:not([hidden]) { opacity: 0; transform: translateY(12px) scale(.97); } }
 .pop { animation: pop .14s cubic-bezier(.2,.7,.3,1); } @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
@@ -263,12 +278,12 @@ nav button { height: 40px; color: var(--tx2); } nav button:hover, nav button[ari
 .line { display: flex; align-items: center; gap: 8px; }
 .bar { position: sticky; top: 0; z-index: 2; padding-bottom: 8px; background: var(--bg); } .bar .line { justify-content: space-between; }
 .seg { display: flex; flex-wrap: wrap; gap: 0 14px; } .seg button { padding: 5px 0; color: var(--tx2); white-space: nowrap; } .seg button:hover, .seg button[aria-pressed="true"] { color: var(--tx); } .seg button[aria-pressed="true"] { box-shadow: inset 0 -2px 0 currentColor; }
-.inp { width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--fl); outline: none; } .inp:focus { box-shadow: 0 0 0 1px var(--ac); } .inp::placeholder { color: var(--tx2); }
+.inp { width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--fl); outline: none; transition: box-shadow .15s; } .inp:focus { box-shadow: 0 0 0 1px var(--ac); } .inp::placeholder { color: var(--tx2); }
 textarea.inp { display: block; height: auto; padding: 8px 10px; resize: vertical; } .code { font: 12px/17px Consolas, monospace; }
 hr { height: 1px; margin: 6px 0; border: 0; background: var(--ln); }
 .list h3 { margin: 12px 0 2px; font-size: 13px; font-weight: 400; color: var(--tx2); } .list h3:first-child { margin-top: 6px; }
 .row { display: flex; gap: 8px; padding: 6px 0; }
-.row .go { opacity: 0; } .row:hover .go, .go:focus-visible { opacity: 1; }
+.row .go { opacity: 0; transition: opacity .15s; } .row:hover .go, .go:focus-visible { opacity: 1; }
 .in { flex: 1; min-width: 0; overflow-wrap: anywhere; } .in b { font-weight: 500; }
 .ava { flex: none; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: var(--fl); color: var(--tx2); }
 details { margin-top: 6px; } summary { cursor: pointer; color: var(--tx2); }
@@ -293,8 +308,10 @@ input[type="color"] { width: 20px; height: 20px; padding: 0; border: 0; border-r
 .btn { flex: none; height: 30px; padding: 0 14px; border-radius: 6px; background: var(--fl); } .btn:hover { background: var(--ln); } .btn.main { background: var(--ac); color: var(--vkui--color_text_contrast_themed, #fff); }
 .pop { position: fixed; z-index: 2147483001; display: flex; flex-direction: column; gap: 10px; width: 264px; padding: 14px; border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 1px var(--ln), 0 6px 20px rgba(0,0,0,.35); } .pop b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pop p { margin: 0; color: var(--tx2); } .names { max-height: 144px; overflow: auto; scrollbar-width: thin; } .names div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .btn.red { background: #b8443d; color: #fff; }
-.menu { width: auto; min-width: 180px; gap: 0; padding: 4px; } .menu button { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 8px; border-radius: 5px; } .menu button:hover, .menu button:focus-visible { background: var(--fl); outline: none; } .menu svg { color: var(--tx2); }
+.menu { width: auto; min-width: 180px; gap: 0; padding: 4px; } .menu button { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 8px; border-radius: 5px; } .menu button { transition: background .12s; } .menu button:hover { background: var(--fl); } .menu button:focus-visible { background: var(--ln); outline: none; } .menu svg { color: var(--tx2); }
 .dots { display: flex; justify-content: space-between; align-items: center; } .dot { width: 20px; height: 20px; border-radius: 50%; } .dot[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--tx); } .dots input { width: 20px; height: 20px; } .dots .none { border: 1px dashed var(--tx2); } .dots .none::-webkit-color-swatch { background: none !important; } .dots .none::-moz-color-swatch { background: none !important; }
 .words { display: flex; flex-wrap: wrap; gap: 4px 14px; } .words button:hover { text-decoration: underline; }
-.toast { position: fixed; left: 50%; bottom: 28px; z-index: 2147483001; transform: translateX(-50%); max-width: min(420px, 90vw); padding: 9px 14px; border-radius: 6px; background: var(--bg); box-shadow: 0 0 0 1px var(--ln); opacity: 0; pointer-events: none; transition: opacity .15s; } .toast.on { opacity: 1; }
+.toast { position: fixed; left: 50%; bottom: 28px; z-index: 2147483001; transform: translateX(-50%); max-width: min(420px, 90vw); padding: 9px 14px; border-radius: 6px; background: var(--bg); box-shadow: 0 0 0 1px var(--ln); opacity: 0; translate: 0 6px; pointer-events: none; transition: opacity .2s, translate .2s cubic-bezier(.2,.7,.3,1); } .toast.on { opacity: 1; translate: 0 0; }
+.inp::-webkit-search-cancel-button { display: none; } .bar .seg { flex: none; flex-wrap: nowrap; } .bar .inp { flex: 1; min-width: 0; width: 0; } .knd { position: relative; width: 28px; height: 28px; cursor: pointer; } .knd.on { color: var(--ac); } .knd:focus-within { outline: 2px solid var(--ac); } .knd select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.tpls button:focus-visible { outline-offset: -2px; } .tpls { max-height: 208px; margin: -6px -8px 0; overflow: auto; scrollbar-width: thin; } .tpls > div { display: flex; align-items: center; border-radius: 5px; } .tpls > div:hover { background: var(--fl); } .tpls button:first-child { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tpls .ic { opacity: 0; } .tpls > div:hover .ic, .tpls .ic:focus-visible { opacity: 1; }
 `;

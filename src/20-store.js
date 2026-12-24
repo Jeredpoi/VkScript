@@ -42,6 +42,8 @@ const Store = {
         if (!e.data) return;
         for (const n of e.data.n || []) this.names.set(n.id, n);
         for (const p of e.data.p || []) if (this.peers.has(p)) await this.read(p);
+        if (e.data.wipe) this.me = null;
+        if (this.me) for (const k of e.data.k || []) { const m = await rq(this.db.transaction('msgs').objectStore('msgs').get(k)); if (m) await this.meAdd([m]); }
         this.fire(e.data.p || [], e.data.del || 0);
       };
     }
@@ -96,7 +98,8 @@ const Store = {
       }
       if (!ps.size) return;
       const list = [...ps];
-      this.bc && this.bc.postMessage({ p: list, del });
+      if (this.me) await this.meAdd(touched.values());
+      this.bc && this.bc.postMessage({ p: list, del, k: [...touched.values()].map(m => [m.p, m.c]) });
       this.fire(list, del);
     });
   },
@@ -152,11 +155,13 @@ const Store = {
   shown: m => !!m.d && m.dw !== 'self' && (Cfg.v.mine || !m.o),
 
   // Журнал: idx 'd' — удалённые, 'e' — изменённые; новые сверху
-  async list(idx, { peer, q, before, limit = 60 }) {
+  async list(idx, { peer, q, before, type, limit = 60 }) {
     if (!this.db) return [];
     const out = [], need = norm(q).toLowerCase();
-    const fit = m => (idx === 'e' ? true : this.shown(m)) && (!peer || m.p === peer) && (!need ||
+    const has = m => !type || (m.at || []).some(a => a.k === type) || (type === 'link' && /https?:\/\//.test(m.x));
+    const fit = m => (idx === 'd' ? this.shown(m) : true) && has(m) && (!peer || m.p === peer) && (!need ||
       [m.x, ...(m.v || []).map(v => v.x), this.name(m.a), this.name(m.p)].some(s => plain(s).toLowerCase().includes(need)));
+    if (idx === 'm') return this.toMe(m => fit(m), peer, limit);
     await new Promise((ok, no) => {
       const r = this.db.transaction('msgs').objectStore('msgs').index(idx).openCursor(before ? IDBKeyRange.upperBound(before, true) : null, 'prev');
       r.onerror = () => no(r.error);
@@ -170,6 +175,26 @@ const Store = {
     });
     return out;
   },
+  // Кто обратился ко мне: упоминание где угодно или ответ на моё в беседе (в личке отвечают всегда мне).
+  // Базу проходим один раз, дальше список пополняют новые сообщения
+  me: null, meRun: null,
+  async isMe(m) {
+    if (m.o || m.a === this.uid) return 0;
+    if (new RegExp(`\\[id${this.uid}[|:]`).test(m.x)) return 1;
+    if (m.r) return m.r.a === this.uid ? 2 : 0;
+    if (!m.rc) return 0;
+    const x = await rq(this.db.transaction('msgs').objectStore('msgs').get([m.p, m.rc]));
+    return x && (x.o || x.a === this.uid) ? 2 : 0;
+  },
+  async meAdd(list) { for (const m of list) { const k = m.p + '_' + m.c, w = await this.isMe(m); if (!this.me) return; w ? this.me.set(k, { m, w }) : this.me.delete(k); } },
+  async toMe(fit, peer, limit) {
+    if (!this.me) await (this.meRun = this.meRun || (async () => {
+      this.me = new Map();
+      const st = () => this.db.transaction('msgs').objectStore('msgs'), first = await rq(st().index('t').openKeyCursor(IDBKeyRange.lowerBound(1)));
+      if (first) for (let to = Date.now() + 864e5, step = 864e5; to >= first.key; to -= step, step *= 1.5) await this.meAdd(await rq(st().index('t').getAll(IDBKeyRange.bound(Math.max(0, to - step), to, true))));
+    })().finally(() => { this.meRun = null; }));
+    return [...(this.me || new Map()).values()].filter(({ m, w }) => (w === 1 || peer || m.p > 2e9) && fit(m)).map(x => x.m).sort((x, y) => y.t - x.t || y.c - x.c).slice(0, limit);
+  },
   // Обычные сообщения чистим по сроку; удалённые и изменённые остаются
   async prune() {
     if (!Cfg.v.keep) return;
@@ -177,15 +202,17 @@ const Store = {
     const r = tx.objectStore('msgs').index('t').openCursor(IDBKeyRange.upperBound(Date.now() - Cfg.v.keep * 864e5));
     r.onsuccess = () => { const c = r.result; if (!c) return; if (!c.value.d && !c.value.e) c.delete(); c.continue(); };
     await fin;
+    this.me = null;
   },
   async wipe() {
     await this.queue(async () => {
       const tx = this.db.transaction('msgs', 'readwrite');
       tx.objectStore('msgs').clear();
       await done(tx);
+      this.me = null;
       const ps = [...this.peers.keys()];
       for (const p of ps) await this.read(p);
-      this.bc && this.bc.postMessage({ p: ps });
+      this.bc && this.bc.postMessage({ p: ps, wipe: 1 });
       this.fire(ps, 0);
     });
   },

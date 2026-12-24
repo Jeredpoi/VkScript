@@ -106,6 +106,7 @@ const Tags = {
   },
   show(box, x, y) {
     this.close();
+    this.from = Panel.root.activeElement || D.activeElement;
     Panel.root.append(this.box = box);
     const r = box.getBoundingClientRect();
     box.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
@@ -117,10 +118,16 @@ const Tags = {
   list(p, x, y, who) {
     const it = this.acts(p, x, y, who).filter(Boolean);
     if (!who && List.unread(p)) it.push(['read', 'Прочитать', () => List.act(p, 'mark_read')]);
-    this.show(h('div', { class: 'pop menu', role: 'menu' }, it.map(([i, t, f]) => h('button', { type: 'button', role: 'menuitem', onclick: () => { this.close(); f(); } }, icon(i, 20), t))), x, y);
+    this.show(h('div', { class: 'pop menu', role: 'menu', onkeydown: e => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const bs = [...e.currentTarget.children], n = bs.length, i = bs.indexOf(e.target);
+      bs[i < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus({ preventScroll: true });
+    } }, it.map(([i, t, f]) => h('button', { type: 'button', role: 'menuitem', onclick: () => { this.close(); f(); } }, icon(i, 20), t))), x, y);
     this.box.firstChild.focus({ preventScroll: true });
   },
-  close() { if (this.box) { this.box.remove(); this.box = null; D.removeEventListener('pointerdown', this.away, true); } },
+  // Окно сначала гаснет, потом уходит; фокус возвращаем туда, откуда открыли
+  close(now) { const b = this.box; if (!b) return; const had = b.contains(Panel.root.activeElement); this.box = null; b.inert = true; if (had && this.from && this.from.isConnected) this.from.focus({ preventScroll: true }); D.removeEventListener('pointerdown', this.away, true); now ? b.remove() : move(b, [{ opacity: 1 }, { opacity: 0, transform: 'translateY(4px)' }], 120).then(() => b.remove()); },
   edit(p, x, y) {
     const cur = this.of(p), all = this.used().filter(n => !cur || n !== cur.n);
     let c = cur ? cur.c : TAG_COLORS[Object.keys(Cfg.v.tags).length % TAG_COLORS.length];
