@@ -59,15 +59,27 @@ const Chat = {
   info: new WeakMap(), open: new Set(), timer: 0,
   start() {
     new MutationObserver(rs => {
+      // открыли другой чат: тег, пометка и свой фон — сразу его
+      if (Look.sh && Look.path !== location.href) { Look.path = location.href; try { Look.apply(); Tags.sync(); } catch (e) { console.warn('[VERDICT ВК]', e); } }
       for (const r of rs) {
         const t = r.target;
         if (t.nodeType === 1 && t.closest('.vks-x')) continue;
         if ([...r.addedNodes, ...r.removedNodes].every(n => n.nodeType === 1 && n.classList.contains('vks-x'))) continue;
-        return this.plan();
+        this.plan();
+        // ВК вернул сообщения на экран или убрал удалённое: наши вставки кладём до отрисовки, иначе переписка дёрнется
+        if (Store.db && this.near(rs)) try { this.sync(); } catch (e) { console.warn('[VERDICT ВК]', e); }
+        return;
       }
     }).observe(D, { childList: true, subtree: true });
     Store.subs.push(() => this.plan());
     Cfg.subs.push(() => { for (const pc of Store.peers.values()) pc.sorted = null; this.plan(); });
+  },
+  near(rs) {
+    // вставок в открытых чатах нет — спешить некуда
+    if (![...Store.peers.values()].some(pc => { const s = pc.map && Store.sorted(pc); return s && (s.dead.length || s.ed); })) return false;
+    const A = 'article.ConvoHistory__messageBlock';
+    for (const r of rs) for (const n of [...r.addedNodes, ...r.removedNodes]) if (n.nodeType === 1 && (n.matches(A) || n.firstElementChild && n.querySelector(A))) return true;
+    return false;
   },
   plan() { if (!this.timer) this.timer = setTimeout(() => { this.timer = 0; List.plan(); try { this.sync(); Tags.sync(); Tpl.sync(); Call.sync(); } catch (e) { console.warn('[VERDICT ВК]', e); } }, 60); },
   // Номер сообщения берём у самого ВК — из свойств его компонента: в вёрстке без пузырей номера нет
@@ -142,11 +154,11 @@ const Chat = {
   },
   put(art, cls, gone, ed, i) {
     let box = null;
-    for (const c of art.children) if (c.classList.contains(cls)) box = c;
+    for (let c = art.lastElementChild; c && c.classList.contains('vks-x'); c = c.previousElementSibling) if (c.classList.contains(cls)) box = c;
+    if (!(gone && gone.length) && !ed) { if (box) box.remove(); return; }
     const key = 'g' + i.p + '_' + i.c + cls, all = this.open.has(key), ek = 'e' + i.p + '_' + i.c;
     const full = ed && (this.open.has(ek) !== (Cfg.v.edits === 'open'));
     const sig = [(gone || []).map(m => [m.c, m.d, m.q, (m.at || []).length, Store.name(m.a)].join(':')).join(), all, ed ? ed.v.length + ':' + ed.e + full : ''].join('|');
-    if (!(gone && gone.length) && !ed) { if (box) box.remove(); return; }
     if (box && box._sig === sig) return;
     const flip = k => { this.open.has(k) ? this.open.delete(k) : this.open.add(k); this.plan(); };
     const kids = [];
@@ -181,7 +193,7 @@ const CHAT_CSS = `
 .vks-top b { color: var(--vkui--color_text_link, #71aaeb); }
 .vks-top time, .vks-ver time, .vks-sub { font-size: 11px; color: var(--vkui--color_text_secondary, #9a9ca1); }
 .vks-tag { font-size: 11px; color: #e58a8f; }
-[scheme="vkcom_light"] .vks-tag, [scheme="bright_light"] .vks-tag { color: #b32d36; }
+[scheme="vkcom_light"] .vks-tag, [scheme="bright_light"] .vks-tag, [scheme="vkcom_light"] .vks-red, [scheme="bright_light"] .vks-red { color: #b32d36; }
 .vks-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .vks-text a, .vks-att { color: var(--vkui--color_text_link, #71aaeb); }
 .vks-chip { padding: 0; border: 0; background: none; font: inherit; font-size: 11px; cursor: pointer; color: var(--vkui--color_text_secondary, #9a9ca1); }

@@ -129,7 +129,7 @@ const Tags = {
   // Своё меню: в нашем списке и в самом чате меню ВК нет
   list(p, x, y, who) {
     const it = this.acts(p, x, y, who).filter(Boolean);
-    if (!who && List.unread(p)) it.push(['read', 'Прочитать', () => List.act(p, 'mark_read')]);
+    if (!who && (List.unread(p) || Quiet.held.has(p))) it.push(['read', 'Прочитать', () => List.act(p, 'mark_read')]);
     this.show(h('div', { class: 'pop menu', role: 'menu', onkeydown: e => {
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       e.preventDefault();
@@ -158,9 +158,9 @@ const Tags = {
     inp.focus(); inp.select();
   },
 };
-// Выключенный тумблер — пустой контур, включённый — залит: не спутать, даже если расширение вроде Dark Reader перекрасит страницу
+// Выключенный тумблер — пустой контур, включённый — залит: не спутать, даже если расширение вроде Dark Reader перекрасит страницу. Оно темнит background, а color оставляет читаемым — поэтому всюду currentColor
 const TOGGLE_CSS = `
 .vks-tg { position: relative; flex: none; width: 28px; height: 16px; margin-left: auto; border-radius: 8px; box-shadow: inset 0 0 0 1.5px currentColor; opacity: .55; transition: background-color .15s, opacity .15s, box-shadow .15s; }
 .vks-tg::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; box-sizing: border-box; border: 2px solid transparent; border-radius: 50%; background: currentColor content-box; transition: translate .15s, border-width .15s; }
-[aria-checked="true"] > .vks-tg { background: var(--vkui--color_background_accent, #5181b8); box-shadow: none; opacity: 1; } [aria-checked="true"] > .vks-tg::after { translate: 12px; border-width: 0; background-color: #fff; }
+[aria-checked="true"] > .vks-tg { color: var(--vkui--color_background_accent, #5181b8); background: currentColor; box-shadow: none; opacity: 1; } [aria-checked="true"] > .vks-tg::after { translate: 12px; border-width: 0; background-color: #fff; }
 `;

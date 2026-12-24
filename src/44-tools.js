@@ -21,6 +21,8 @@ const Tpl = {
       all.length ? h('div', { class: 'tpls' }, all.map(s => h('div', {}, h('button', { type: 'button', title: s, onclick: () => { Tags.close(); this.insert(el, s); } }, s.replace(/\s+/g, ' ')),
         h('button', { type: 'button', class: 'ic sm', title: 'Удалить', 'aria-label': 'Удалить шаблон', onclick: () => set(all.filter(x => x !== s), inp.value) }, icon('x', 12))))) : null,
       inp, h('div', { class: 'line' }, h('button', { type: 'button', class: 'btn', onclick: add }, 'Добавить'))), 0, 0, b);
+    // список поменялся в открытом окне — второй раз оно не выезжает
+    if (draft != null) Tags.box.style.animation = 'none';
     const r = b.getBoundingClientRect(), box = Tags.box, q = box.getBoundingClientRect();
     box.style.left = Math.max(8, Math.min(r.left, innerWidth - q.width - 8)) + 'px';
     box.style.top = Math.max(8, r.top - box.offsetHeight - 8) + 'px';

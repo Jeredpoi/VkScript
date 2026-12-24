@@ -36,7 +36,7 @@ function peerNow() {
 }
 
 const Look = {
-  sh: null, layer: null, tint: '', key: '', url: '', path: '',
+  sh: null, layer: null, noGar: null, garT: 0, tint: '', key: '', url: '', path: '',
   start() {
     this.sh = sheet(D, '');
     this.apply();
@@ -44,14 +44,19 @@ const Look = {
     // ВК меняет адрес без перезагрузки, а блок переписки появляется позже
     setInterval(() => { if (this.path !== location.href) { this.path = location.href; this.apply(); } else if (this.where() === 'chat') this.fit(); }, 400);
     D.addEventListener('visibilitychange', () => this.fx());
-    W.addEventListener('resize', () => this.fit());
+    W.addEventListener('resize', () => { this.fit(); this.bake(); });
     still.addEventListener('change', () => this.fx());
   },
   bg() { const c = Cfg.v, own = c.chatBg[peerNow()]; return own && own.k ? own : c.bg; },
   // фон отдельной беседы — только в самой переписке
   where() { const own = Cfg.v.chatBg[peerNow()]; return own && own.k ? 'chat' : Cfg.v.bgWhere; },
   apply() {
-    this.sh.replaceSync(this.css());
+    // гирлянда сначала гаснет, место освобождает потом: display плавно меняют не все браузеры
+    if (Cfg.v.garland) { clearTimeout(this.garT); this.garT = 0; this.noGar = false; }
+    else if (this.noGar === null) this.noGar = true;
+    else if (!this.noGar && !this.garT) this.garT = setTimeout(() => { this.garT = 0; this.noGar = true; this.apply(); }, still.matches ? 0 : 700);
+    const css = this.css();
+    if (css !== this.had) this.sh.replaceSync(this.had = css);
     this.paint();
     Panel.skin();
   },
@@ -86,6 +91,11 @@ const Look = {
       out.push(`body, input, textarea, button { font-family: ${f} !important; }`);
     }
     if (Object.keys(V).length) out.push(`${ROOT} { ${imp(V)} }`);
+    // на светлом ВК акцент в тексте и значках темнее, иначе его не прочесть
+    if (acc && !t) {
+      const P = ['vkcom_light', 'bright_light'].map(x => `body[scheme="${x}"]`).join(', '), r = readable(acc, true);
+      out.push(`${P}, :is(${P}) :is([scheme], [class*="vkui--vk"], .MEConfig, .MEAppConfig, .FCAppConfig) { ${imp(Object.fromEntries(['text_accent', 'text_accent_themed', 'text_link', 'text_link_themed', 'icon_accent', 'icon_accent_themed', 'stroke_accent', 'stroke_accent_themed'].map(k => [K + k, r])))} }`);
+    }
     const M = {};
     if (c.size) Object.assign(M, { '--messageFontSize': c.size + 'px', '--messageLineHeight': Math.round(c.size * 1.4) + 'px' });
     if (c.radius >= 0) M['--messageBorderRadius'] = c.radius + 'px';
@@ -108,8 +118,8 @@ const Look = {
         body.body_im #page_body { width: calc(min(${w}, 100vw) - 30px - 149px - 32px) !important; }`);
     }
     const G = '.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]';
-    out.push(`${G} { transition: opacity .7s, transform .7s, display .7s allow-discrete; }`);
-    if (!c.garland) out.push(`:is(${G}) { display: none !important; opacity: 0 !important; transform: translateY(-24px); }`);
+    out.push(`${G} { transition: opacity .7s, transform .7s; } @starting-style { ${G} { opacity: 0; transform: translateY(-24px); } }`);
+    if (!c.garland) out.push(`:is(${G}) { opacity: 0 !important; transform: translateY(-24px); pointer-events: none !important; ${this.noGar ? 'display: none !important;' : ''} }`);
     out.push(`.FCPanel { transition: opacity .3s, translate .3s; }${c.fc ? '' : ' .FCPanel { opacity: 0 !important; translate: 0 40px; pointer-events: none !important; }'}`);
     const V2 = '.MEAvatar, .ConvoTitle, .ConvoMessageHeader__authorLink, .ConvoStack__author, .vks-av, .vks-nm, .vks-top b, .vks-quote b';
     if (c.veil) out.push(`:is(${V2}) { filter: blur(7px); transition: filter .2s; } :is(${V2}):hover, :is(.ConvoListItem, .vks-row, .ConvoHeader__info):hover :is(${V2}) { filter: none; }`);
@@ -167,15 +177,32 @@ const Look = {
       move(l, [{ opacity: 0 }, { opacity: 1 }], 500);
     }
     this.layer.style.setProperty('--dim', Cfg.v.dim / 100);
-    this.layer.style.setProperty('--blur', Cfg.v.blur + 'px');
+    const vd = this.layer.querySelector('video');
+    if (!(vd && vd._cv && 'filter' in vd._cv.getContext('2d'))) this.layer.style.setProperty('--blur', Cfg.v.blur ? `blur(${Cfg.v.blur}px)` : 'none');
     this.layer.style.setProperty('--out', -Cfg.v.blur * 2 + 'px');
-    this.fit(); this.fx();
+    this.fit(); this.fx(); this.bake();
+  },
+  // Фото стоит на месте: кладём его на холст уже размытым. Иначе браузер размывает его заново на каждый кадр прокрутки
+  bake() {
+    const l = this.layer, v = l && l.querySelector('video'), box = l && l.firstChild;
+    if (!v || !v._still || v.readyState < 2 || !box.clientWidth) return;
+    const cv = v._cv || (v._cv = h('canvas')), g = cv.getContext('2d'), k = Math.min(1, 1920 / v.videoWidth), b = Cfg.v.blur;
+    if (!('filter' in g)) return;
+    cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
+    if (b) g.filter = `blur(${b / Math.max(box.clientWidth / cv.width, box.clientHeight / cv.height)}px)`;
+    g.drawImage(v, 0, 0, cv.width, cv.height);
+    l.style.setProperty('--blur', 'none');
+    v.after(cv); v.style.display = 'none';
+    const low = box.querySelector('.vks-low'); if (low) low.remove();
   },
   // still — один кадр: крутить нечего
   video(src, still) {
     const v = h('video', { src, loop: !still, playsInline: true, preload: 'auto', onerror: () => { v.remove(); Panel.toast('Фон не загрузился'); } });
     v.muted = true;
+    // превью под видео больше не нужно: его размытие считалось бы на каждый кадр
+    v.addEventListener('playing', () => setTimeout(() => { const l = v.parentNode && v.parentNode.querySelector('.vks-low'); if (l) l.remove(); }, 300), { once: true });
     v._still = still;
+    if (still) v.addEventListener('loadeddata', () => this.bake(), { once: true });
     return v;
   },
   avg(bm) { const g = h('canvas', { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data].slice(0, 3).map(x => x.toString(16).padStart(2, '0')).join(''); },
@@ -188,7 +215,10 @@ const Look = {
       if (!v.isConnected) return;
       if (!cv.width) for (const x of [cv, ...bufs]) { const k = Math.min(1, 1280 / v.videoWidth) * (Cfg.v.blur > 6 ? .4 : 1); x.width = Math.round(v.videoWidth * k); x.height = Math.round(v.videoHeight * k); }
       bufs.reverse();
-      bufs[1].getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
+      // размываем кадр видео один раз на холсте, а не весь экран на каждый кадр страницы
+      const c = bufs[1].getContext('2d'), b = v.parentNode;
+      if ('filter' in c) { c.filter = Cfg.v.blur ? `blur(${Cfg.v.blur / Math.max(b.clientWidth / cv.width, b.clientHeight / cv.height)}px)` : 'none'; this.layer && this.layer.style.setProperty('--blur', 'none'); }
+      c.drawImage(v, 0, 0, cv.width, cv.height);
       if (!n++) { bufs[0].getContext('2d').drawImage(v, 0, 0, cv.width, cv.height); v.after(cv); requestAnimationFrame(draw); }
       else if (now - at < 2000) gap += (now - at - gap) * .3;
       at = now;
@@ -197,7 +227,7 @@ const Look = {
     const draw = now => {
       if (!v.isConnected) return;
       requestAnimationFrame(draw);
-      if (now - drawn < 30 || v.paused || !cv.width) return;
+      if (now - drawn < 47 || v.paused || !cv.width) return;
       drawn = now;
       g.globalAlpha = 1; g.drawImage(bufs[0], 0, 0);
       g.globalAlpha = Math.max(0, Math.min(1, (now - at) / gap)); g.drawImage(bufs[1], 0, 0);
@@ -225,13 +255,13 @@ const Look = {
     if (!v || v._still) return;
     const s = Cfg.v.speed / 100;
     if (s) v.playbackRate = v.defaultPlaybackRate = Math.max(.0625, s);
-    if (s && s < .7) this.smooth(v);
+    if (s && (s < .7 || Cfg.v.blur)) this.smooth(v);
     s && !still.matches && !D.hidden ? v.play().catch(() => {}) : v.pause();
   },
 };
 const BG_CSS = `
 .vks-bg { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: -1; overflow: hidden; pointer-events: none; }
-.vks-bgi { position: absolute; inset: var(--out, 0px); filter: blur(var(--blur, 0px)); }
+.vks-bgi { position: absolute; inset: var(--out, 0px); filter: var(--blur, none); }
 .vks-snow { position: fixed; inset: 0; z-index: 2147482000; pointer-events: none; }
 .vks-dim { position: absolute; inset: 0; background: rgba(0,0,0,var(--dim, 0)); }
 .vks-bgi > img, .vks-bgi > video, .vks-bgi > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.9.1
+// @version      0.9.2
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -185,7 +185,7 @@ const Log = {
     if (name === 'messages.markAsRead') x.нечиталка = Cfg.v.noRead ? 'общая' : Object.values(Cfg.v.readOf).filter(Boolean).length;
     if (j.error) x.код = j.error.error_code;
     if (j.execute_errors) x.коды = j.execute_errors.map(e => e.error_code + ' ' + e.method);
-    if (JSON.stringify(r || '').includes('"invalidate_all":true')) x.сброс = true;
+    if (/getDiff\b/.test(name) && JSON.stringify(r || '').includes('"invalidate_all":true')) x.сброс = true;
     if (r && Array.isArray(r.items)) x.штук = r.items.length;
     this.add(name, Math.round(ms), x);
   },
@@ -194,7 +194,7 @@ const Log = {
   report() {
     const s = List.state(), a = s && List.all(), fl = List.st && List.st.featureFlags, c = s && [...s.convos.values()].find(c => List.last(c)), it = c && List.last(c);
     const out = {
-      версия: '0.9.1', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
+      версия: '0.9.2', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
       чатов: s && s.convos.size, людей: s && s.peers && s.peers.size, ещё: a && a.hasMore, сбросов: s && s.meta && s.meta.resyncCount,
       выбрано: List.sel && List.sel.size, удаляется: List.run && { i: List.run.i, n: List.run.n }, загрузка: !!List.loading,
       роутер: !!List.router(), вёрстка: [...new Set([...D.querySelectorAll('.ConvoList, .ConvoList > *, .ConvoList__items > *')].map(e => String(e.className)))].slice(0, 30),
@@ -284,13 +284,22 @@ const Store = {
   // ops: {k:'put', m} | {k:'del', p, c, self, away, t} | {k:'back', p, c}
   apply(ops) {
     if (!ops.length) return;
+    // удаление отмечаем в памяти сразу, не дожидаясь базы: ВК вот-вот уберёт сообщение, и вставка должна встать на его место без рывка
+    for (const o of ops) if (o.k === 'del') {
+      o.t = o.t || Date.now();
+      const pc = this.peers.get(o.p), m = pc && pc.map && pc.map.get(o.c);
+      if (m && !m.d) { pc.map.set(o.c, { ...m, d: o.t, dw: o.self ? 'self' : o.away ? 'away' : '' }); pc.sorted = null; }
+    }
     this.queue(async () => {
       const tx = this.db.transaction('msgs', 'readwrite'), st = tx.objectStore('msgs'), fin = done(tx);
       const got = new Map(), touched = new Map();
       let del = 0;
+      // читаем всё одной пачкой: по одному ждать каждый ответ базы дольше
+      const keys = new Map(ops.map(o => { const p = o.m ? o.m.p : o.p, c = o.m ? o.m.c : o.c; return [p + '_' + c, [p, c]]; }));
+      await Promise.all([...keys].map(async ([k, v]) => got.set(k, await rq(st.get(v)))));
       for (const o of ops) {
         const p = o.m ? o.m.p : o.p, c = o.m ? o.m.c : o.c, key = p + '_' + c;
-        const old = got.has(key) ? got.get(key) : await rq(st.get([p, c]));
+        const old = got.get(key);
         let now = null;
         if (o.k === 'put') now = this.merge(old, o.m);
         else if (o.k === 'del' && old && !old.d) { now = { ...old, d: o.t || Date.now(), dw: o.self ? 'self' : o.away ? 'away' : '' }; if (!o.self && !old.o) del++; }
@@ -357,7 +366,7 @@ const Store = {
   sorted(pc) {
     if (!pc.sorted) {
       const a = [...pc.map.values()].sort((x, y) => x.c - y.c);
-      pc.sorted = { live: a.filter(m => !m.d).map(m => m.c), dead: a.filter(m => Store.shown(m)) };
+      pc.sorted = { live: a.filter(m => !m.d).map(m => m.c), dead: a.filter(m => Store.shown(m)), ed: a.some(m => m.v) };
     }
     return pc.sorted;
   },
@@ -728,15 +737,27 @@ const Chat = {
   info: new WeakMap(), open: new Set(), timer: 0,
   start() {
     new MutationObserver(rs => {
+      // открыли другой чат: тег, пометка и свой фон — сразу его
+      if (Look.sh && Look.path !== location.href) { Look.path = location.href; try { Look.apply(); Tags.sync(); } catch (e) { console.warn('[VERDICT ВК]', e); } }
       for (const r of rs) {
         const t = r.target;
         if (t.nodeType === 1 && t.closest('.vks-x')) continue;
         if ([...r.addedNodes, ...r.removedNodes].every(n => n.nodeType === 1 && n.classList.contains('vks-x'))) continue;
-        return this.plan();
+        this.plan();
+        // ВК вернул сообщения на экран или убрал удалённое: наши вставки кладём до отрисовки, иначе переписка дёрнется
+        if (Store.db && this.near(rs)) try { this.sync(); } catch (e) { console.warn('[VERDICT ВК]', e); }
+        return;
       }
     }).observe(D, { childList: true, subtree: true });
     Store.subs.push(() => this.plan());
     Cfg.subs.push(() => { for (const pc of Store.peers.values()) pc.sorted = null; this.plan(); });
+  },
+  near(rs) {
+    // вставок в открытых чатах нет — спешить некуда
+    if (![...Store.peers.values()].some(pc => { const s = pc.map && Store.sorted(pc); return s && (s.dead.length || s.ed); })) return false;
+    const A = 'article.ConvoHistory__messageBlock';
+    for (const r of rs) for (const n of [...r.addedNodes, ...r.removedNodes]) if (n.nodeType === 1 && (n.matches(A) || n.firstElementChild && n.querySelector(A))) return true;
+    return false;
   },
   plan() { if (!this.timer) this.timer = setTimeout(() => { this.timer = 0; List.plan(); try { this.sync(); Tags.sync(); Tpl.sync(); Call.sync(); } catch (e) { console.warn('[VERDICT ВК]', e); } }, 60); },
   // Номер сообщения берём у самого ВК — из свойств его компонента: в вёрстке без пузырей номера нет
@@ -811,11 +832,11 @@ const Chat = {
   },
   put(art, cls, gone, ed, i) {
     let box = null;
-    for (const c of art.children) if (c.classList.contains(cls)) box = c;
+    for (let c = art.lastElementChild; c && c.classList.contains('vks-x'); c = c.previousElementSibling) if (c.classList.contains(cls)) box = c;
+    if (!(gone && gone.length) && !ed) { if (box) box.remove(); return; }
     const key = 'g' + i.p + '_' + i.c + cls, all = this.open.has(key), ek = 'e' + i.p + '_' + i.c;
     const full = ed && (this.open.has(ek) !== (Cfg.v.edits === 'open'));
     const sig = [(gone || []).map(m => [m.c, m.d, m.q, (m.at || []).length, Store.name(m.a)].join(':')).join(), all, ed ? ed.v.length + ':' + ed.e + full : ''].join('|');
-    if (!(gone && gone.length) && !ed) { if (box) box.remove(); return; }
     if (box && box._sig === sig) return;
     const flip = k => { this.open.has(k) ? this.open.delete(k) : this.open.add(k); this.plan(); };
     const kids = [];
@@ -850,7 +871,7 @@ const CHAT_CSS = `
 .vks-top b { color: var(--vkui--color_text_link, #71aaeb); }
 .vks-top time, .vks-ver time, .vks-sub { font-size: 11px; color: var(--vkui--color_text_secondary, #9a9ca1); }
 .vks-tag { font-size: 11px; color: #e58a8f; }
-[scheme="vkcom_light"] .vks-tag, [scheme="bright_light"] .vks-tag { color: #b32d36; }
+[scheme="vkcom_light"] .vks-tag, [scheme="bright_light"] .vks-tag, [scheme="vkcom_light"] .vks-red, [scheme="bright_light"] .vks-red { color: #b32d36; }
 .vks-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .vks-text a, .vks-att { color: var(--vkui--color_text_link, #71aaeb); }
 .vks-chip { padding: 0; border: 0; background: none; font: inherit; font-size: 11px; cursor: pointer; color: var(--vkui--color_text_secondary, #9a9ca1); }
@@ -1009,7 +1030,7 @@ const Tags = {
   // Своё меню: в нашем списке и в самом чате меню ВК нет
   list(p, x, y, who) {
     const it = this.acts(p, x, y, who).filter(Boolean);
-    if (!who && List.unread(p)) it.push(['read', 'Прочитать', () => List.act(p, 'mark_read')]);
+    if (!who && (List.unread(p) || Quiet.held.has(p))) it.push(['read', 'Прочитать', () => List.act(p, 'mark_read')]);
     this.show(h('div', { class: 'pop menu', role: 'menu', onkeydown: e => {
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       e.preventDefault();
@@ -1038,11 +1059,11 @@ const Tags = {
     inp.focus(); inp.select();
   },
 };
-// Выключенный тумблер — пустой контур, включённый — залит: не спутать, даже если расширение вроде Dark Reader перекрасит страницу
+// Выключенный тумблер — пустой контур, включённый — залит: не спутать, даже если расширение вроде Dark Reader перекрасит страницу. Оно темнит background, а color оставляет читаемым — поэтому всюду currentColor
 const TOGGLE_CSS = `
 .vks-tg { position: relative; flex: none; width: 28px; height: 16px; margin-left: auto; border-radius: 8px; box-shadow: inset 0 0 0 1.5px currentColor; opacity: .55; transition: background-color .15s, opacity .15s, box-shadow .15s; }
 .vks-tg::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; box-sizing: border-box; border: 2px solid transparent; border-radius: 50%; background: currentColor content-box; transition: translate .15s, border-width .15s; }
-[aria-checked="true"] > .vks-tg { background: var(--vkui--color_background_accent, #5181b8); box-shadow: none; opacity: 1; } [aria-checked="true"] > .vks-tg::after { translate: 12px; border-width: 0; background-color: #fff; }
+[aria-checked="true"] > .vks-tg { color: var(--vkui--color_background_accent, #5181b8); background: currentColor; box-shadow: none; opacity: 1; } [aria-checked="true"] > .vks-tg::after { translate: 12px; border-width: 0; background-color: #fff; }
 `;
 
 // ───── список чатов ─────
@@ -1052,7 +1073,11 @@ const FILTERS = [['', 'Все'], ['new', 'Новые'], ['wait', 'Без отв�
 const SORTS = [['', 'Как в ВК'], ['new', 'Сначала новые сообщения'], ['wait', 'Сначала без ответа'], ['tag', 'По тегам'], ['name', 'По имени'], ['old', 'Сначала старые']];
 const List = {
   st: null, sel: null, run: null, gone: {}, f: '', el: null, bar: null, box: null, sig: '', t: 0, pullT: 0,
-  start() { Cfg.subs.push(() => this.plan()); },
+  start() {
+    Cfg.subs.push(() => this.plan());
+    D.addEventListener('pointerover', e => this.hint(e, 80), { passive: true, capture: true });
+    D.addEventListener('pointerdown', e => { if (!e.button) this.hint(e, 0); }, { passive: true, capture: true });
+  },
   plan() { if (!this.t) this.t = setTimeout(() => { this.t = 0; try { this.sync(); } catch (e) { console.warn('[VERDICT ВК]', e); } }, this.run ? 200 : 120); },
   state() {
     if (!this.st) {
@@ -1083,12 +1108,27 @@ const List = {
     try {
       fl.vkm_skip_history_cleanup = true;
       if (fl.vkm_history_warm_up) return;
-      fl.vkm_history_warm_up = { limit: 30 };
+      // без срока: иначе ВК пропускает чаты, где неделю не писали
+      fl.vkm_history_warm_up = { limit: 30, timeDiffInclude: 1e15 };
       if (!fl.vkm_history_warm_up) return;
     } catch { return; }
     const top = this.rows(s).sort((a, b) => b.maj - a.maj || b.min - a.min).filter(r => r.id !== peerNow()).slice(0, 12).map(r => s.convos.get(r.id));
-    if (top.length) setTimeout(() => this.st.dispatch({ type: 'MessagesHistoryWarmUp', convos: top, now: Date.now() }), 1500);
+    if (top.length) setTimeout(() => this.st.dispatch({ type: 'MessagesHistoryWarmUp', convos: top, now: Date.now() }), 200);
   },
+  // Навели на чат — историю просим сразу, к щелчку она обычно уже здесь. Команда та же, второй раз ВК не спросит: у него замок
+  hint(e, ms) {
+    const el = e.target.closest && e.target.closest('.ConvoListItem[data-peer-id], .vks-row'), p = el ? num(el.dataset.peerId || el.dataset.p) : 0;
+    if (ms && p === this.near) return;
+    this.near = p; clearTimeout(this.hintT);
+    if (p) this.hintT = setTimeout(() => this.fetch(p), ms);
+  },
+  fetch(p) {
+    const s = !this.sel && !this.run && this.hot && this.can() && this.state(), c = s && s.convos.get(p), a = c && c.history && c.history.confirmed || [];
+    if (!a[0] || a[0].kind !== 'GapNode' || a.length > 6 || !this.st.featureFlags.vkm_history_warm_up || Date.now() - (this.asked.get(p) || 0) < 10000) return;
+    this.asked.set(p, Date.now());
+    this.st.dispatch({ type: 'MessagesHistoryWarmUp', convos: [c], now: Date.now() });
+  },
+  asked: new Map(), near: 0, hintT: 0,
   // Имена бесед запоминаем: в журнале они нужны и когда ВК сам чат ещё не загрузил
   learn(s) {
     // при догрузке и удалении список людей меняется постоянно, так часто его не обходим
@@ -1300,11 +1340,11 @@ const List = {
     const bs = JSON.stringify([words, Cfg.v.tags, this.can()]);
     if (!this.bar || this.bar._s !== bs || !this.bar.nextSibling || ![items, this.box].includes(this.bar.nextSibling)) {
       const bar = h('div', { class: 'vks-lb' },
-        h('div', { class: 'vks-words' }, words.map(([k, n]) => h('button', { type: 'button', 'data-k': k, css: k.startsWith('t:') ? { '--vks-tc': Cfg.v.tags[n] } : {}, onclick: () => { this.f = this.f === k ? '' : k; this.every = null; this.top = true; this.sync(); } }, n))),
+        h('div', { class: 'vks-words' }, words.map(([k, n]) => h('button', { type: 'button', 'data-k': k, css: k.startsWith('t:') ? { color: `color-mix(in srgb, ${Cfg.v.tags[n]} 65%, var(--vkui--color_text_primary))` } : {}, onclick: () => { this.f = this.f === k ? '' : k; this.every = null; this.top = true; this.sync(); } }, n))),
         this.can() ? h('button', { type: 'button', class: 'vks-sort vks-sel', title: 'Выбрать чаты', 'aria-label': 'Выбрать чаты', onclick: () => (this.sel ? this.unchoose() : this.choose()) }, icon('check', 18)) : null,
         h('label', { class: 'vks-sort vks-ord', title: 'Порядок чатов' }, icon('sort', 18), h('select', { 'aria-label': 'Порядок чатов', onchange: e => { this.top = true; Cfg.set({ sort: e.target.value }); } }, SORTS.map(([k, n]) => h('option', { value: k }, n)))));
       bar._s = bs;
-      if (this.bar) this.bar.remove();
+      if (this.bar) { const t = this.bar.querySelector('.vks-pick:not([data-bye])'); if (t) bar.append(t); this.bar.remove(); }
       (this.box && this.box.isConnected ? this.box : items).before(this.bar = bar);
     }
     const see = new Set(rows.map(r => r.id));
@@ -1346,7 +1386,7 @@ const List = {
     let t = bar.querySelector('.vks-pick:not([data-bye])');
     if (!sel) { if (t) this.bye(t); return; }
     const mode = !run ? 'sel' : sel.size ? 'more' : 'run';
-    if (!t) { t = h('div', { class: 'vks-pick' }); bar.append(t); move(t, [{ height: 0, opacity: 0 }, { height: '28px', opacity: 1 }]); }
+    if (!t) { t = h('div', { class: 'vks-pick' }); bar.append(t); move(t, [{ height: 0, marginTop: 0, opacity: 0 }, { height: '28px', marginTop: '4px', opacity: 1 }]); }
     if (t.dataset.m !== mode) {
       const btn = (n, f, x) => h('button', { type: 'button', onclick: f, ...x }, n);
       t.dataset.m = mode;
@@ -1360,8 +1400,9 @@ const List = {
     if (!run) { put(t.querySelector('.vks-all'), full ? 'Снять' : 'Все'); t.querySelector('.vks-red').disabled = !sel.size; put(t.querySelector('.vks-end'), sel.size ? 'Отмена' : 'Готово'); }
   },
   bye(el) {
+    const o = getComputedStyle(el).opacity, m = getComputedStyle(el).marginTop;
     el.dataset.bye = '';
-    move(el, [{ height: el.offsetHeight + 'px', opacity: 1 }, { height: 0, opacity: 0 }], 200).then(() => el.remove());
+    move(el, [{ height: el.offsetHeight + 'px', marginTop: m, opacity: o }, { height: 0, marginTop: 0, opacity: 0 }], 200).then(() => el.remove());
   },
   row(r) {
     return h('a', { class: 'vks-row', href: this.href(r.id), 'data-p': String(r.id), onclick: e => {
@@ -1374,9 +1415,11 @@ const List = {
   },
   // Строки не пересоздаём: новые проявляются, ушедшие сворачиваются, остальные едут на место
   draw(rows, say, now, fade) {
-    const box = this.box, kids = this.kids, first = !kids.size, y = box.scrollTop, end = y + box.clientHeight, seen = t => t < end && t + 64 > y;
+    const box = this.box, kids = this.kids, first = !kids.size, y = box.scrollTop, end = y + box.clientHeight, seen = t => t < end && t + 62 > y;
     const live = new Set(rows.map(r => r.id)), was = new Map(), order = [...kids.keys()].filter(id => live.has(id)), next = rows.map(r => r.id).filter(id => kids.has(id));
-    const moved = !fade && !first && order.some((id, i) => next[i] !== id);
+    // строка встала выше прежних — им тоже ехать
+    let fresh = false;
+    const moved = !fade && !first && (order.some((id, i) => next[i] !== id) || rows.some(r => (kids.has(r.id) ? fresh : (fresh = true, false))));
     if (moved) for (const id of order) was.set(id, kids.get(id).offsetTop);
     for (const [id, el] of kids) if (!live.has(id)) { kids.delete(id); if (fade || !seen(el.offsetTop)) el.remove(); else this.bye(el); }
     const none = box.querySelector('.vks-none'); if (none) none.remove();
@@ -1441,33 +1484,32 @@ const LIST_CSS = `
 [data-vks-tag]::after { max-width: 96px; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
 .ConvoHeader__title[data-vks-held]::before { content: 'прочтение скрыто'; order: 9; flex: none; margin-left: 8px; font: 400 12px/16px var(--vkui--font_family_base, sans-serif); color: var(--vkui--color_text_secondary); }
 [data-vks-adm]::before { content: '★'; margin-right: 4px; font: 11px/1 system-ui, sans-serif; }
-.vks-mi .vks-tg { margin-left: auto; }
+.vks-mi { color: var(--vkui--color_text_primary); } .vks-mi .vks-tg { margin-left: auto; }
 .vks-mi[aria-checked] .ActionsMenuAction__title { flex: none; } .vks-mi[aria-checked="true"] .ActionsMenuAction__icon { color: var(--vkui--color_icon_accent); }
 .vks-mi .ActionsMenuAction__icon { color: var(--vkui--color_icon_secondary); }
 .ConvoList[data-vks-own] { position: relative; }
 .ConvoList[data-vks-own] .ConvoList__items { position: absolute; inset: 0; visibility: hidden; opacity: 0; pointer-events: none; }
-.vks-lb { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; padding: 2px 12px 4px 20px; font: 13px/18px var(--vkui--font_family_base, sans-serif); }
+.vks-lb { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 4px; padding: 2px 12px 4px 20px; font: 13px/18px var(--vkui--font_family_base, sans-serif); }
 .vks-words { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 14px; max-height: 112px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--vkui--color_icon_tertiary) transparent; }
 .vks-tpl svg { display: block; }
-.vks-words button { flex: none; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vks-tx, var(--vkui--color_text_secondary)); }
-.vks-words button[style] { --vks-tx: color-mix(in srgb, var(--vks-tc) 65%, var(--vkui--color_text_primary)); }
-.vks-words button:hover { color: var(--vks-tx, var(--vkui--color_text_primary)); }
-.vks-words button[aria-pressed="true"] { color: var(--vks-tx, var(--vkui--color_text_primary)); box-shadow: inset 0 -2px 0 currentColor; }
+.vks-words button { flex: none; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vkui--color_text_secondary); }
+.vks-words button:hover { color: var(--vkui--color_text_primary); }
+.vks-words button[aria-pressed="true"] { color: var(--vkui--color_text_primary); box-shadow: inset 0 -2px 0 currentColor; }
 .vks-words button:focus-visible { outline: 2px solid var(--vkui--color_stroke_accent); outline-offset: -2px; }
 button.vks-sort { padding: 0; border: 0; background: none; cursor: pointer; }
 .vks-words button, .vks-pick button, .vks-sort { transition: color .15s, background-color .15s, box-shadow .15s, opacity .15s; }
-.vks-pick { flex: 1 0 100%; overflow: hidden; display: flex; gap: 14px; align-items: center; } .vks-pick span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--vkui--color_text_primary); }
-.vks-pick button { padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vkui--color_text_secondary); } .vks-pick button:hover { color: var(--vkui--color_text_primary); } .vks-pick .vks-red { color: #e5736b; } .vks-pick button:disabled { opacity: .45; cursor: default; }
-.vks-row[aria-checked] { position: relative; user-select: none; } .vks-row[aria-checked]::before { content: ''; position: absolute; left: 44px; top: 38px; width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--vkui--color_icon_secondary); background: var(--vkui--color_background_content); transition: border .15s, background-color .15s, opacity .18s, scale .18s; }
+.vks-pick { flex: 1 0 100%; margin-top: 4px; overflow: hidden; display: flex; gap: 14px; align-items: center; } .vks-pick span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--vkui--color_text_primary); }
+.vks-pick button { padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vkui--color_text_secondary); } .vks-pick button:hover { color: var(--vkui--color_text_primary); } .vks-pick .vks-red { color: #e5736b; } [scheme="vkcom_light"] .vks-pick .vks-red, [scheme="bright_light"] .vks-pick .vks-red { color: #b32d36; } .vks-pick button:disabled { opacity: .45; cursor: default; }
+.vks-row[aria-checked] { position: relative; user-select: none; } .vks-row[aria-checked]::before { content: ''; position: absolute; left: 44px; top: 37px; width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--vkui--color_icon_secondary); background: var(--vkui--color_background_content); transition: border .15s, background-color .15s, opacity .18s, scale .18s; }
 @starting-style { .vks-row[aria-checked]::before { opacity: 0; scale: .5; } }
-.vks-row[aria-checked="true"] { background: var(--vkui--color_transparent--active); } .vks-row[aria-checked="true"]::before { border: 5px solid var(--vkui--color_background_accent); background: #fff; }
+.vks-row[aria-checked="true"] { background: var(--vkui--color_transparent--active); } .vks-row[aria-checked="true"]::before { color: var(--vkui--color_background_accent); border-color: currentColor; background: currentColor; }
 .vks-sort { position: relative; flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--vkui--color_icon_secondary); }
 .vks-sort:hover { background: var(--vkui--color_transparent--hover); } .vks-sort.vks-on { color: var(--vkui--color_icon_accent); } .vks-sort:focus-within { outline: 2px solid var(--vkui--color_stroke_accent); }
 .vks-sort select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; } .vks-sort option { color: #111; background: #fff; }
 .vks-ml { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 1px 8px 52px; scrollbar-width: thin; scrollbar-color: var(--vkui--color_icon_tertiary) transparent; }
-.vks-row { display: grid; grid-template: 'a h' 20px 'a m' 20px / 48px minmax(0, 1fr); column-gap: 12px; align-content: center; height: 64px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; color: var(--vkui--color_text_primary); text-decoration: none !important; font: 13px/20px var(--vkui--font_family_base, sans-serif); }
-.vks-row { transition: background-color .15s; content-visibility: auto; contain-intrinsic-size: auto 64px; } .vks-row[data-q] { opacity: .5; } .vks-row[data-bye], .vks-pick[data-bye] { overflow: hidden; pointer-events: none; }
-.vks-row:hover { background: var(--vkui--color_transparent--hover); } .vks-row[aria-current] { background: var(--vkui--color_transparent--active); } .vks-row:focus-visible { outline: 2px solid var(--vkui--color_stroke_accent); outline-offset: -2px; }
+.vks-row { display: grid; grid-template: 'a h' 20px 'a m' 20px / 48px minmax(0, 1fr); column-gap: 12px; align-content: center; height: 62px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; color: var(--vkui--color_text_primary); text-decoration: none !important; font: 13px/20px var(--vkui--font_family_base, sans-serif); }
+.vks-row { transition: background-color .15s; content-visibility: auto; contain-intrinsic-size: auto 62px; } .vks-row[data-q] { opacity: .5; } .vks-row[data-bye], .vks-pick[data-bye] { overflow: hidden; pointer-events: none; }
+.vks-row:hover { background: var(--vkui--color_transparent--hover); } .vks-row[aria-current]:not([aria-checked="false"]) { background: var(--vkui--color_transparent--active); } .vks-row:focus-visible { outline: 2px solid var(--vkui--color_stroke_accent); outline-offset: -2px; }
 .vks-av { grid-area: a; align-self: center; width: 48px; height: 48px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; font: 500 18px/1 var(--vkui--font_family_base, sans-serif); color: #fff; }
 .vks-l1, .vks-l2 { display: flex; align-items: center; gap: 8px; min-width: 0; } .vks-l1 { grid-area: h; } .vks-l2 { grid-area: m; color: var(--vkui--color_text_secondary); }
 .vks-nm { flex: 1; min-width: 0; display: flex; align-items: center; font-weight: 500; } .vks-nm > span, .vks-l2 > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .vks-l2 > span { flex: 1; }
@@ -1501,6 +1543,8 @@ const Tpl = {
       all.length ? h('div', { class: 'tpls' }, all.map(s => h('div', {}, h('button', { type: 'button', title: s, onclick: () => { Tags.close(); this.insert(el, s); } }, s.replace(/\s+/g, ' ')),
         h('button', { type: 'button', class: 'ic sm', title: 'Удалить', 'aria-label': 'Удалить шаблон', onclick: () => set(all.filter(x => x !== s), inp.value) }, icon('x', 12))))) : null,
       inp, h('div', { class: 'line' }, h('button', { type: 'button', class: 'btn', onclick: add }, 'Добавить'))), 0, 0, b);
+    // список поменялся в открытом окне — второй раз оно не выезжает
+    if (draft != null) Tags.box.style.animation = 'none';
     const r = b.getBoundingClientRect(), box = Tags.box, q = box.getBoundingClientRect();
     box.style.left = Math.max(8, Math.min(r.left, innerWidth - q.width - 8)) + 'px';
     box.style.top = Math.max(8, r.top - box.offsetHeight - 8) + 'px';
@@ -1648,7 +1692,7 @@ function peerNow() {
 }
 
 const Look = {
-  sh: null, layer: null, tint: '', key: '', url: '', path: '',
+  sh: null, layer: null, noGar: null, garT: 0, tint: '', key: '', url: '', path: '',
   start() {
     this.sh = sheet(D, '');
     this.apply();
@@ -1656,14 +1700,19 @@ const Look = {
     // ВК меняет адрес без перезагрузки, а блок переписки появляется позже
     setInterval(() => { if (this.path !== location.href) { this.path = location.href; this.apply(); } else if (this.where() === 'chat') this.fit(); }, 400);
     D.addEventListener('visibilitychange', () => this.fx());
-    W.addEventListener('resize', () => this.fit());
+    W.addEventListener('resize', () => { this.fit(); this.bake(); });
     still.addEventListener('change', () => this.fx());
   },
   bg() { const c = Cfg.v, own = c.chatBg[peerNow()]; return own && own.k ? own : c.bg; },
   // фон отдельной беседы — только в самой переписке
   where() { const own = Cfg.v.chatBg[peerNow()]; return own && own.k ? 'chat' : Cfg.v.bgWhere; },
   apply() {
-    this.sh.replaceSync(this.css());
+    // гирлянда сначала гаснет, место освобождает потом: display плавно меняют не все браузеры
+    if (Cfg.v.garland) { clearTimeout(this.garT); this.garT = 0; this.noGar = false; }
+    else if (this.noGar === null) this.noGar = true;
+    else if (!this.noGar && !this.garT) this.garT = setTimeout(() => { this.garT = 0; this.noGar = true; this.apply(); }, still.matches ? 0 : 700);
+    const css = this.css();
+    if (css !== this.had) this.sh.replaceSync(this.had = css);
     this.paint();
     Panel.skin();
   },
@@ -1698,6 +1747,11 @@ const Look = {
       out.push(`body, input, textarea, button { font-family: ${f} !important; }`);
     }
     if (Object.keys(V).length) out.push(`${ROOT} { ${imp(V)} }`);
+    // на светлом ВК акцент в тексте и значках темнее, иначе его не прочесть
+    if (acc && !t) {
+      const P = ['vkcom_light', 'bright_light'].map(x => `body[scheme="${x}"]`).join(', '), r = readable(acc, true);
+      out.push(`${P}, :is(${P}) :is([scheme], [class*="vkui--vk"], .MEConfig, .MEAppConfig, .FCAppConfig) { ${imp(Object.fromEntries(['text_accent', 'text_accent_themed', 'text_link', 'text_link_themed', 'icon_accent', 'icon_accent_themed', 'stroke_accent', 'stroke_accent_themed'].map(k => [K + k, r])))} }`);
+    }
     const M = {};
     if (c.size) Object.assign(M, { '--messageFontSize': c.size + 'px', '--messageLineHeight': Math.round(c.size * 1.4) + 'px' });
     if (c.radius >= 0) M['--messageBorderRadius'] = c.radius + 'px';
@@ -1720,8 +1774,8 @@ const Look = {
         body.body_im #page_body { width: calc(min(${w}, 100vw) - 30px - 149px - 32px) !important; }`);
     }
     const G = '.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]';
-    out.push(`${G} { transition: opacity .7s, transform .7s, display .7s allow-discrete; }`);
-    if (!c.garland) out.push(`:is(${G}) { display: none !important; opacity: 0 !important; transform: translateY(-24px); }`);
+    out.push(`${G} { transition: opacity .7s, transform .7s; } @starting-style { ${G} { opacity: 0; transform: translateY(-24px); } }`);
+    if (!c.garland) out.push(`:is(${G}) { opacity: 0 !important; transform: translateY(-24px); pointer-events: none !important; ${this.noGar ? 'display: none !important;' : ''} }`);
     out.push(`.FCPanel { transition: opacity .3s, translate .3s; }${c.fc ? '' : ' .FCPanel { opacity: 0 !important; translate: 0 40px; pointer-events: none !important; }'}`);
     const V2 = '.MEAvatar, .ConvoTitle, .ConvoMessageHeader__authorLink, .ConvoStack__author, .vks-av, .vks-nm, .vks-top b, .vks-quote b';
     if (c.veil) out.push(`:is(${V2}) { filter: blur(7px); transition: filter .2s; } :is(${V2}):hover, :is(.ConvoListItem, .vks-row, .ConvoHeader__info):hover :is(${V2}) { filter: none; }`);
@@ -1779,15 +1833,32 @@ const Look = {
       move(l, [{ opacity: 0 }, { opacity: 1 }], 500);
     }
     this.layer.style.setProperty('--dim', Cfg.v.dim / 100);
-    this.layer.style.setProperty('--blur', Cfg.v.blur + 'px');
+    const vd = this.layer.querySelector('video');
+    if (!(vd && vd._cv && 'filter' in vd._cv.getContext('2d'))) this.layer.style.setProperty('--blur', Cfg.v.blur ? `blur(${Cfg.v.blur}px)` : 'none');
     this.layer.style.setProperty('--out', -Cfg.v.blur * 2 + 'px');
-    this.fit(); this.fx();
+    this.fit(); this.fx(); this.bake();
+  },
+  // Фото стоит на месте: кладём его на холст уже размытым. Иначе браузер размывает его заново на каждый кадр прокрутки
+  bake() {
+    const l = this.layer, v = l && l.querySelector('video'), box = l && l.firstChild;
+    if (!v || !v._still || v.readyState < 2 || !box.clientWidth) return;
+    const cv = v._cv || (v._cv = h('canvas')), g = cv.getContext('2d'), k = Math.min(1, 1920 / v.videoWidth), b = Cfg.v.blur;
+    if (!('filter' in g)) return;
+    cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
+    if (b) g.filter = `blur(${b / Math.max(box.clientWidth / cv.width, box.clientHeight / cv.height)}px)`;
+    g.drawImage(v, 0, 0, cv.width, cv.height);
+    l.style.setProperty('--blur', 'none');
+    v.after(cv); v.style.display = 'none';
+    const low = box.querySelector('.vks-low'); if (low) low.remove();
   },
   // still — один кадр: крутить нечего
   video(src, still) {
     const v = h('video', { src, loop: !still, playsInline: true, preload: 'auto', onerror: () => { v.remove(); Panel.toast('Фон не загрузился'); } });
     v.muted = true;
+    // превью под видео больше не нужно: его размытие считалось бы на каждый кадр
+    v.addEventListener('playing', () => setTimeout(() => { const l = v.parentNode && v.parentNode.querySelector('.vks-low'); if (l) l.remove(); }, 300), { once: true });
     v._still = still;
+    if (still) v.addEventListener('loadeddata', () => this.bake(), { once: true });
     return v;
   },
   avg(bm) { const g = h('canvas', { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data].slice(0, 3).map(x => x.toString(16).padStart(2, '0')).join(''); },
@@ -1800,7 +1871,10 @@ const Look = {
       if (!v.isConnected) return;
       if (!cv.width) for (const x of [cv, ...bufs]) { const k = Math.min(1, 1280 / v.videoWidth) * (Cfg.v.blur > 6 ? .4 : 1); x.width = Math.round(v.videoWidth * k); x.height = Math.round(v.videoHeight * k); }
       bufs.reverse();
-      bufs[1].getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
+      // размываем кадр видео один раз на холсте, а не весь экран на каждый кадр страницы
+      const c = bufs[1].getContext('2d'), b = v.parentNode;
+      if ('filter' in c) { c.filter = Cfg.v.blur ? `blur(${Cfg.v.blur / Math.max(b.clientWidth / cv.width, b.clientHeight / cv.height)}px)` : 'none'; this.layer && this.layer.style.setProperty('--blur', 'none'); }
+      c.drawImage(v, 0, 0, cv.width, cv.height);
       if (!n++) { bufs[0].getContext('2d').drawImage(v, 0, 0, cv.width, cv.height); v.after(cv); requestAnimationFrame(draw); }
       else if (now - at < 2000) gap += (now - at - gap) * .3;
       at = now;
@@ -1809,7 +1883,7 @@ const Look = {
     const draw = now => {
       if (!v.isConnected) return;
       requestAnimationFrame(draw);
-      if (now - drawn < 30 || v.paused || !cv.width) return;
+      if (now - drawn < 47 || v.paused || !cv.width) return;
       drawn = now;
       g.globalAlpha = 1; g.drawImage(bufs[0], 0, 0);
       g.globalAlpha = Math.max(0, Math.min(1, (now - at) / gap)); g.drawImage(bufs[1], 0, 0);
@@ -1837,13 +1911,13 @@ const Look = {
     if (!v || v._still) return;
     const s = Cfg.v.speed / 100;
     if (s) v.playbackRate = v.defaultPlaybackRate = Math.max(.0625, s);
-    if (s && s < .7) this.smooth(v);
+    if (s && (s < .7 || Cfg.v.blur)) this.smooth(v);
     s && !still.matches && !D.hidden ? v.play().catch(() => {}) : v.pause();
   },
 };
 const BG_CSS = `
 .vks-bg { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: -1; overflow: hidden; pointer-events: none; }
-.vks-bgi { position: absolute; inset: var(--out, 0px); filter: blur(var(--blur, 0px)); }
+.vks-bgi { position: absolute; inset: var(--out, 0px); filter: var(--blur, none); }
 .vks-snow { position: fixed; inset: 0; z-index: 2147482000; pointer-events: none; }
 .vks-dim { position: absolute; inset: 0; background: rgba(0,0,0,var(--dim, 0)); }
 .vks-bgi > img, .vks-bgi > video, .vks-bgi > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -1897,7 +1971,10 @@ const Panel = {
   toggle(on = !this.shown) {
     if (on === this.shown) return;
     this.shown = on;
-    this.box.hidden = !on;
+    // гаснет, потом прячется; если успели открыть снова — остаётся
+    this.box.inert = !on;
+    if (on) this.box.hidden = false;
+    else move(this.box, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(12px) scale(.97)' }], 160).then(() => { if (!this.shown) this.box.hidden = true; });
     this.btn.classList.toggle('on', on); this.btn.tabIndex = on ? -1 : 0;
     if (on) { this.skin(); this.here = !!peerNow(); this.render(); this.box.focus({ preventScroll: true }); }
     else this.btn.focus({ preventScroll: true });
@@ -1937,15 +2014,22 @@ const Panel = {
     const seq = ++this.seq, el = this.listEl, kind = this.kind, step = 50;
     if (reset) this.want = step;
     if (next) this.want += step;
-    if (kind === 'm' && !Store.me) el.replaceChildren(h('p', { class: 'empty' }, 'Ищу…'));
+    if (kind === 'm' && !Store.me) { el._sig = ''; el.replaceChildren(h('p', { class: 'empty' }, 'Ищу…')); }
     const rows = await Store.list(kind, { peer: this.here ? peerNow() : 0, q: this.q, type: this.type, limit: this.want });
     if (seq !== this.seq || !el.isConnected) return;
+    // чужое сообщение журнал не меняет: прежние строки не трогаем, иначе закроется раскрытое и слетит выделение
+    const sg = m => [kind, this.here, m.p, m.c, m.d, m.e, m.q, (m.v || []).length, Store.name(m.a), Store.photo(m.a), Store.name(m.p)].join('|');
+    const sig = [new Date().toDateString(), rows.length >= this.want, this.q, this.type, ...rows.map(sg)].join('\n');
+    if (el._sig === sig) { if (reset) this.body.scrollTop = 0; return; }
+    const had = el._rows || new Map(), now = new Map();
+    el._sig = sig; el._rows = now;
     const top = this.body.scrollTop, out = [];
     let day = '';
     for (const m of rows) {
       const d = dayName(kind === 'm' ? m.t : m[kind]);
       if (d !== day) out.push(h('h3', {}, day = d));
-      out.push(this.row(m, kind));
+      const k = sg(m), r = had.get(k) || this.row(m, kind);
+      now.set(k, r); out.push(r);
     }
     if (!rows.length) out.push(h('p', { class: 'empty' }, this.q || this.type ? 'Ничего не нашлось' : kind === 'm' ? 'Тебя пока не упоминали и не отвечали тебе' : (kind === 'd' ? 'Удалённых' : 'Изменённых') + (this.here && peerNow() ? ' в этом чате' : '') + ' пока нет'));
     else if (rows.length >= this.want) out.push(h('button', { type: 'button', class: 'lnk wide', onclick: () => this.load(false, true) }, 'Показать ещё'));
@@ -1997,9 +2081,10 @@ const Panel = {
     const b = Look.bg(), w = wallOf(b), t = w ? w.a : Look.tint, light = /light/.test(D.body.getAttribute('scheme') || ''), st = this.host.style;
     this.host.classList.toggle('light', light);
     this.host.classList.toggle('over', !!b.k);
+    this.host.classList.toggle('dr', D.documentElement.matches('[data-darkreader-mode], [data-darkreader-scheme]'));
     if (b.k && t) st.setProperty('--bg', mix(t, light ? '#ffffff' : '#17181a', light ? 8 : 9)); else st.removeProperty('--bg');
     const c = Cfg.v, th = ((THEMES.find(x => x.id === c.theme) || {}).c || [])[5], bw = wallOf(c.bg), a = isHex(c.accent) ? c.accent : bw ? bw.a : th;
-    if (a) st.setProperty('--ac', readable(a, light)); else st.removeProperty('--ac');
+    if (a) { const r = readable(a, light); st.setProperty('--ac', r); st.setProperty('--on', ink(r)); } else { st.removeProperty('--ac'); st.removeProperty('--on'); }
   },
 
   // ── фон
@@ -2041,7 +2126,7 @@ const Panel = {
     const flat = !!D.querySelector('.ConvoHistory__messageBlock--withoutBubbles');
     this.body.append(...[
       h('div', { class: 'themes' }, THEMES.map(t => h('button', { type: 'button', 'aria-pressed': String(c.theme === t.id), onclick: () => this.save({ theme: t.id }) },
-        h('i', { css: t.c ? { background: t.c[1], '--a': t.c[2], '--b': t.c[5] } : { '--a': '#2f2f31', '--b': '#529ef4', background: '#1b1b1c' } }), t.n))),
+        h('i', { css: t.c ? { background: t.c[1], '--a': t.c[2] } : { ...(this.host.classList.contains('light') ? { '--a': '#e6e8eb', background: '#ffffff' } : { '--a': '#2f2f31', background: '#1b1b1c' }) } }, h('b', { css: { color: t.c ? t.c[5] : '#529ef4' } })), t.n))),
       this.color('Акцент', 'accent', std),
       h('label', { class: 'opt' }, h('span', {}, 'Шрифт'), h('select', { class: 'inp', css: c.font ? { fontFamily: `"${c.font}"` } : {}, onchange: e => this.save({ font: e.target.value }) }, FONTS.map(f => h('option', { value: f, selected: c.font === f, css: f ? { fontFamily: `"${f}"` } : {} }, f || 'Как в ВК')))),
       this.range('Текст', 'size', 11, 22, ' px', 13),
@@ -2079,7 +2164,7 @@ const Panel = {
       this.flag('Быстрое открытие чатов', 'fast'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
       this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }),
-      h('p', { class: 'ver' }, 'Версия 0.9.1'));
+      h('p', { class: 'ver' }, 'Версия 0.9.2'));
   },
 
   // ── детали
@@ -2092,16 +2177,14 @@ const Panel = {
     return el;
   },
   pick(n, k, opts) { return h('div', { class: 'opt' }, h('span', {}, n), this.seg(opts, Cfg.v[k], v => this.soft(() => Cfg.set({ [k]: v })))); },
-  flag(n, k) { return h('label', { class: 'opt' }, h('span', {}, n), h('input', { type: 'checkbox', role: 'switch', class: 'sws', checked: Cfg.v[k], onchange: e => Cfg.set({ [k]: e.target.checked, ...this.even(k, e.target.checked) }) })); },
-  // своё значение чата, совпавшее с общим, больше не нужно: дальше он идёт за общим
-  even(k, v) { const o = { noRead: 'readOf', noType: 'typeOf' }[k]; return o ? { [o]: Object.fromEntries(Object.entries(Cfg.v[o]).filter(x => x[1] !== v)) } : {}; },
+  flag(n, k) { return h('label', { class: 'opt' }, h('span', {}, n), h('input', { type: 'checkbox', role: 'switch', class: 'sws', checked: Cfg.v[k], onchange: e => Cfg.set({ [k]: e.target.checked }) })); },
   // std — показать, пока своё значение не задано
   range(n, k, a, b, u, std) {
     const raw = Cfg.v[k], none = std != null && raw === Cfg.def[k], say = h('output', {}, none ? 'как в ВК' : raw + u);
     const x = std != null ? h('button', { type: 'button', class: 'ic sm', title: 'Как в ВК', 'aria-label': n + ': как в ВК', css: { visibility: none ? 'hidden' : '' }, onclick: () => { Cfg.set({ [k]: Cfg.def[k] }); inp.value = std; say.textContent = 'как в ВК'; x.style.visibility = 'hidden'; } }, icon('x', 12)) : null;
     const inp = h('input', { type: 'range', min: String(a), max: String(b), 'aria-label': n, oninput: () => { say.textContent = inp.value + u; if (x) x.style.visibility = ''; Cfg.set({ [k]: Number(inp.value) }); } });
     inp.value = none ? std : raw;
-    return h('div', { class: 'opt sl' }, h('span', {}, n), inp, say, x);
+    return h('div', { class: 'opt sl' }, h('span', {}, n), inp, x, say);
   },
   color(n, k, std) {
     const x = h('button', { type: 'button', class: 'ic sm', title: 'Сбросить', 'aria-label': n + ': сбросить', css: { visibility: Cfg.v[k] ? '' : 'hidden' }, onclick: () => { Cfg.set({ [k]: '' }); inp.value = std; x.style.visibility = 'hidden'; } }, icon('x', 12));
@@ -2130,7 +2213,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; text-align: l
 .fab:hover { color: var(--tx); background: var(--fl); } .fab.on { opacity: 0; pointer-events: none; }
 .cnt { font-variant-numeric: tabular-nums; color: var(--tx); }
 .fab { transition: background .15s, color .15s, opacity .15s; } .over .fab { background: var(--bg); color: var(--tx); box-shadow: 0 0 0 1px var(--ln); }
-.box { transform-origin: 0 100%; transition: opacity .16s, transform .2s cubic-bezier(.2,.7,.3,1), display .2s allow-discrete; } .box[hidden] { opacity: 0; transform: translateY(12px) scale(.97); }
+.box { transform-origin: 0 100%; transition: opacity .16s, transform .2s cubic-bezier(.2,.7,.3,1); }
 @starting-style { .box:not([hidden]) { opacity: 0; transform: translateY(12px) scale(.97); } }
 .pop { animation: pop .14s cubic-bezier(.2,.7,.3,1); } @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
 .seg button, .lnk, nav button, .ic, .btn, .walls img, .themes i { transition: color .15s, background .15s, box-shadow .15s, filter .15s; } .dot { transition: box-shadow .12s, transform .12s; } .dot:hover { transform: scale(1.12); }
@@ -2144,7 +2227,7 @@ nav button { height: 40px; color: var(--tx2); } nav button:hover, nav button[ari
 .ic { flex: none; width: 32px; height: 32px; border-radius: 6px; display: grid; place-items: center; color: var(--tx2); } .ic:hover { background: var(--fl); color: var(--tx); } .ic.sm { width: 24px; height: 24px; }
 .body { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 12px; scrollbar-width: thin; scrollbar-color: var(--ln) transparent; overscroll-behavior: contain; }
 .line { display: flex; align-items: center; gap: 8px; }
-.bar { position: sticky; top: 0; z-index: 2; padding-bottom: 8px; background: var(--bg); } .bar .line { justify-content: space-between; }
+.bar { position: sticky; top: 0; z-index: 2; padding-bottom: 8px; background: var(--bg); } .bar .line { justify-content: space-between; } .bar .line + .line { margin-top: 6px; }
 .seg { display: flex; flex-wrap: wrap; gap: 0 14px; } .seg button { padding: 5px 0; color: var(--tx2); white-space: nowrap; } .seg button:hover, .seg button[aria-pressed="true"] { color: var(--tx); } .seg button[aria-pressed="true"] { box-shadow: inset 0 -2px 0 currentColor; }
 .inp { width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--fl); outline: none; transition: box-shadow .15s; } .inp:focus { box-shadow: 0 0 0 1px var(--ac); } .inp::placeholder { color: var(--tx2); }
 textarea.inp { display: block; height: auto; padding: 8px 10px; resize: vertical; } .code { font: 12px/17px Consolas, monospace; }
@@ -2160,25 +2243,26 @@ details { margin-top: 6px; } summary { cursor: pointer; color: var(--tx2); }
 .fold { margin: 0; } .fold summary { padding: 7px 0; } .fold summary:hover { color: var(--tx); }
 .walls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0; }
 .walls button { position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 4px; } .walls img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.walls button:hover img { filter: brightness(1.18); } .walls button[aria-pressed="true"]::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--tx); border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.5); }
-.acts { gap: 20px; } .lnk { padding: 6px 0; color: var(--ac); } .lnk:hover { text-decoration: underline; } .lnk.bad { color: #e5736b; }
+.walls button:hover img { filter: brightness(1.18); } .walls button[aria-pressed="true"]::after { content: ''; position: absolute; inset: 0; color: var(--tx); border: 2px solid currentColor; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.5); }
+.acts { gap: 20px; } .lnk { padding: 6px 0; color: var(--ac); } .lnk:hover { text-decoration: underline; } .lnk.bad { color: #e5736b; } :host(.light) .lnk.bad { color: #b32d36; }
 .themes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 4px 0; }
 .themes button { color: var(--tx2); font-size: 12px; } .themes button:hover, .themes button[aria-pressed="true"] { color: var(--tx); }
-.themes i { position: relative; display: block; height: 32px; margin-bottom: 2px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--ln); } .themes button[aria-pressed="true"] i { box-shadow: 0 0 0 2px var(--tx); }
-.themes i::before, .themes i::after { content: ''; position: absolute; height: 6px; border-radius: 3px; } .themes i::before { left: 6px; top: 7px; width: 55%; background: var(--a); } .themes i::after { right: 6px; bottom: 7px; width: 36%; background: var(--b); }
+.themes i { position: relative; display: block; height: 32px; margin-bottom: 2px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--ln); } .themes button[aria-pressed="true"] i { box-shadow: 0 0 0 2px currentColor; }
+.themes i::before, .themes b { content: ''; position: absolute; height: 6px; border-radius: 3px; } .themes i::before { left: 6px; top: 7px; width: 55%; background: var(--a); } .themes b { right: 6px; bottom: 7px; width: 36%; background: currentColor; }
 select.inp { width: 170px; height: 28px; padding: 0 6px; } option { color: #111; background: #fff; }
 .opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; } label.opt { cursor: pointer; } .sl { gap: 8px; } .sl > span { flex: 0 0 84px; } .sl input { flex: 1; min-width: 0; }
 output { flex: 0 0 auto; min-width: 56px; white-space: nowrap; text-align: right; color: var(--tx2); font-variant-numeric: tabular-nums; }
 input[type="range"] { display: block; width: 100%; height: 20px; margin: 0; appearance: none; background: none; cursor: pointer; }
-input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: color-mix(in srgb, var(--tx) 25%, transparent); } input[type="range"]::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -6px; border-radius: 50%; background: var(--tx); }
-input[type="range"]::-moz-range-track { height: 2px; background: color-mix(in srgb, var(--tx) 25%, transparent); } input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--tx); }
+input[type="range"]::-webkit-slider-runnable-track { height: 2px; color: color-mix(in srgb, var(--tx2) 60%, transparent); background: currentColor; } input[type="range"]::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -6px; border-radius: 50%; color: var(--tx); background: currentColor; }
+input[type="range"]::-moz-range-track { height: 2px; color: color-mix(in srgb, var(--tx2) 60%, transparent); background: currentColor; } input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; color: var(--tx); background: currentColor; }
 input[type="color"] { box-shadow: 0 0 0 1px var(--ln); width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: none; cursor: pointer; } input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; } input[type="color"]::-webkit-color-swatch { border: 0; } input[type="color"]::-moz-color-swatch { border: 0; }
-.sws { appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 10px; box-shadow: inset 0 0 0 1.5px var(--tx2); cursor: pointer; transition: background .15s, box-shadow .15s; } .sws::after { content: ''; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; box-sizing: border-box; border: 2px solid transparent; border-radius: 50%; background: var(--tx2) content-box; transition: transform .15s, border-width .15s; } .sws:checked { background: var(--ac); box-shadow: none; } .sws:checked::after { transform: translateX(14px); border-width: 0; background-color: #fff; }
-.btn { flex: none; height: 30px; padding: 0 14px; border-radius: 6px; background: var(--fl); } .btn:hover { background: var(--ln); } .btn.main { background: var(--ac); color: var(--vkui--color_text_contrast_themed, #fff); }
+.sws { appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 10px; box-shadow: inset 0 0 0 1.5px var(--tx2); cursor: pointer; transition: background .15s, box-shadow .15s; } .sws::after { content: ''; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; box-sizing: border-box; border: 2px solid transparent; border-radius: 50%; background: var(--tx2) content-box; transition: transform .15s, border-width .15s; } .sws:checked { color: var(--ac); background: currentColor; box-shadow: none; } .sws:checked::after { transform: translateX(14px); border-width: 0; background-color: #fff; }
+.btn { flex: none; height: 30px; padding: 0 14px; border-radius: 6px; background: var(--fl); } .btn:hover { background: var(--ln); } .btn.main { background: var(--ac); color: var(--on, var(--vkui--color_text_contrast_themed, #fff)); }
+:host(.dr) .inp:not(:focus), :host(.dr) .btn:not(.main, .red) { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent); }
 .pop { position: fixed; z-index: 2147483001; display: flex; flex-direction: column; gap: 10px; width: 264px; padding: 14px; border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 1px var(--ln), 0 6px 20px rgba(0,0,0,.35); } .pop b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pop p { margin: 0; color: var(--tx2); } .names { max-height: 144px; overflow: auto; scrollbar-width: thin; } .names div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .btn.red { background: #b8443d; color: #fff; }
 .menu { width: auto; min-width: 180px; gap: 0; padding: 4px; } .menu button { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 8px; border-radius: 5px; } .menu button { transition: background .12s; } .menu button:hover { background: var(--fl); } .menu button:focus-visible { background: var(--ln); outline: none; } .menu svg { color: var(--tx2); }
-.dots { display: flex; justify-content: space-between; align-items: center; } .dot { width: 20px; height: 20px; border-radius: 50%; } .dot[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--tx); } .dots input { width: 20px; height: 20px; } .dots .none { border: 1px dashed var(--tx2); } .dots .none::-webkit-color-swatch { background: none !important; } .dots .none::-moz-color-swatch { background: none !important; }
+.dots { display: flex; justify-content: space-between; align-items: center; } .dot { width: 20px; height: 20px; border-radius: 50%; } .dot[aria-pressed="true"] { color: var(--tx); box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px currentColor; } .dots input { width: 20px; height: 20px; } .dots .none { border: 1px dashed var(--tx2); } .dots .none::-webkit-color-swatch { background: none !important; } .dots .none::-moz-color-swatch { background: none !important; }
 .words { display: flex; flex-wrap: wrap; gap: 4px 14px; } .words button:hover { text-decoration: underline; }
 .toast { position: fixed; left: 50%; bottom: 28px; z-index: 2147483001; transform: translateX(-50%); max-width: min(420px, 90vw); padding: 9px 14px; border-radius: 6px; background: var(--bg); box-shadow: 0 0 0 1px var(--ln); opacity: 0; translate: 0 6px; pointer-events: none; transition: opacity .2s, translate .2s cubic-bezier(.2,.7,.3,1); } .toast.on { opacity: 1; translate: 0 0; }
 .inp::-webkit-search-cancel-button { display: none; } .bar .seg { flex: none; flex-wrap: nowrap; } .bar .inp { flex: 1; min-width: 0; width: 0; } .knd { position: relative; width: 28px; height: 28px; cursor: pointer; } .knd.on { color: var(--ac); } .knd:focus-within { outline: 2px solid var(--ac); } .knd select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }

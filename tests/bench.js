@@ -105,6 +105,9 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Неписалка'); await p.waitForTimeout(200); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
     z = await hit('messages.setActivity', { peer_id: P, type: 'typing' }); ok(tag + ': невидимка из шапки чата', !z[0].length, z);
     await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Неписалка'); ok(tag + ': выключается там же', (await p.getAttribute('.menu button:has-text("Неписалка")', 'aria-checked')) === 'false'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    // общий тумблер не стирает то, что выбрано для отдельных чатов
+    q = await p.evaluate(() => JSON.parse(localStorage['vks.cfg']).readOf); await p.click('text=Нечиталка во всех чатах'); await p.click('text=Нечиталка во всех чатах'); await p.waitForTimeout(250);
+    z = await p.evaluate(() => JSON.parse(localStorage['vks.cfg']).readOf); ok(tag + ': общий тумблер не трогает чаты', Object.keys(q).length > 0 && JSON.stringify(q) === JSON.stringify(z), [q, z]);
     // пометка «прочтение скрыто» и отметка после ответа
     await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Нечиталка'); await p.keyboard.press('Escape'); const held = () => p.evaluate(() => { const e = document.querySelector('.ConvoHeader__title'); return [e.hasAttribute('data-vks-held'), getComputedStyle(e, '::before').content]; });
     q = [(await held())[0]]; z = await hit('messages.markAsRead', { peer_id: P, up_to_cmid: 10, mark_conversation_as_read: 0 }); await p.waitForTimeout(150); q.push(...await held()); await p.screenshot({ path: `${OUT}/${tag}-17.png` });

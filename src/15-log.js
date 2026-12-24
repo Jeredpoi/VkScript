@@ -34,7 +34,7 @@ const Log = {
     if (name === 'messages.markAsRead') x.нечиталка = Cfg.v.noRead ? 'общая' : Object.values(Cfg.v.readOf).filter(Boolean).length;
     if (j.error) x.код = j.error.error_code;
     if (j.execute_errors) x.коды = j.execute_errors.map(e => e.error_code + ' ' + e.method);
-    if (JSON.stringify(r || '').includes('"invalidate_all":true')) x.сброс = true;
+    if (/getDiff\b/.test(name) && JSON.stringify(r || '').includes('"invalidate_all":true')) x.сброс = true;
     if (r && Array.isArray(r.items)) x.штук = r.items.length;
     this.add(name, Math.round(ms), x);
   },

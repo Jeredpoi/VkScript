@@ -5,7 +5,11 @@ const FILTERS = [['', 'Все'], ['new', 'Новые'], ['wait', 'Без отв�
 const SORTS = [['', 'Как в ВК'], ['new', 'Сначала новые сообщения'], ['wait', 'Сначала без ответа'], ['tag', 'По тегам'], ['name', 'По имени'], ['old', 'Сначала старые']];
 const List = {
   st: null, sel: null, run: null, gone: {}, f: '', el: null, bar: null, box: null, sig: '', t: 0, pullT: 0,
-  start() { Cfg.subs.push(() => this.plan()); },
+  start() {
+    Cfg.subs.push(() => this.plan());
+    D.addEventListener('pointerover', e => this.hint(e, 80), { passive: true, capture: true });
+    D.addEventListener('pointerdown', e => { if (!e.button) this.hint(e, 0); }, { passive: true, capture: true });
+  },
   plan() { if (!this.t) this.t = setTimeout(() => { this.t = 0; try { this.sync(); } catch (e) { console.warn('[VERDICT ВК]', e); } }, this.run ? 200 : 120); },
   state() {
     if (!this.st) {
@@ -36,12 +40,27 @@ const List = {
     try {
       fl.vkm_skip_history_cleanup = true;
       if (fl.vkm_history_warm_up) return;
-      fl.vkm_history_warm_up = { limit: 30 };
+      // без срока: иначе ВК пропускает чаты, где неделю не писали
+      fl.vkm_history_warm_up = { limit: 30, timeDiffInclude: 1e15 };
       if (!fl.vkm_history_warm_up) return;
     } catch { return; }
     const top = this.rows(s).sort((a, b) => b.maj - a.maj || b.min - a.min).filter(r => r.id !== peerNow()).slice(0, 12).map(r => s.convos.get(r.id));
-    if (top.length) setTimeout(() => this.st.dispatch({ type: 'MessagesHistoryWarmUp', convos: top, now: Date.now() }), 1500);
+    if (top.length) setTimeout(() => this.st.dispatch({ type: 'MessagesHistoryWarmUp', convos: top, now: Date.now() }), 200);
   },
+  // Навели на чат — историю просим сразу, к щелчку она обычно уже здесь. Команда та же, второй раз ВК не спросит: у него замок
+  hint(e, ms) {
+    const el = e.target.closest && e.target.closest('.ConvoListItem[data-peer-id], .vks-row'), p = el ? num(el.dataset.peerId || el.dataset.p) : 0;
+    if (ms && p === this.near) return;
+    this.near = p; clearTimeout(this.hintT);
+    if (p) this.hintT = setTimeout(() => this.fetch(p), ms);
+  },
+  fetch(p) {
+    const s = !this.sel && !this.run && this.hot && this.can() && this.state(), c = s && s.convos.get(p), a = c && c.history && c.history.confirmed || [];
+    if (!a[0] || a[0].kind !== 'GapNode' || a.length > 6 || !this.st.featureFlags.vkm_history_warm_up || Date.now() - (this.asked.get(p) || 0) < 10000) return;
+    this.asked.set(p, Date.now());
+    this.st.dispatch({ type: 'MessagesHistoryWarmUp', convos: [c], now: Date.now() });
+  },
+  asked: new Map(), near: 0, hintT: 0,
   // Имена бесед запоминаем: в журнале они нужны и когда ВК сам чат ещё не загрузил
   learn(s) {
     // при догрузке и удалении список людей меняется постоянно, так часто его не обходим
@@ -253,11 +272,11 @@ const List = {
     const bs = JSON.stringify([words, Cfg.v.tags, this.can()]);
     if (!this.bar || this.bar._s !== bs || !this.bar.nextSibling || ![items, this.box].includes(this.bar.nextSibling)) {
       const bar = h('div', { class: 'vks-lb' },
-        h('div', { class: 'vks-words' }, words.map(([k, n]) => h('button', { type: 'button', 'data-k': k, css: k.startsWith('t:') ? { '--vks-tc': Cfg.v.tags[n] } : {}, onclick: () => { this.f = this.f === k ? '' : k; this.every = null; this.top = true; this.sync(); } }, n))),
+        h('div', { class: 'vks-words' }, words.map(([k, n]) => h('button', { type: 'button', 'data-k': k, css: k.startsWith('t:') ? { color: `color-mix(in srgb, ${Cfg.v.tags[n]} 65%, var(--vkui--color_text_primary))` } : {}, onclick: () => { this.f = this.f === k ? '' : k; this.every = null; this.top = true; this.sync(); } }, n))),
         this.can() ? h('button', { type: 'button', class: 'vks-sort vks-sel', title: 'Выбрать чаты', 'aria-label': 'Выбрать чаты', onclick: () => (this.sel ? this.unchoose() : this.choose()) }, icon('check', 18)) : null,
         h('label', { class: 'vks-sort vks-ord', title: 'Порядок чатов' }, icon('sort', 18), h('select', { 'aria-label': 'Порядок чатов', onchange: e => { this.top = true; Cfg.set({ sort: e.target.value }); } }, SORTS.map(([k, n]) => h('option', { value: k }, n)))));
       bar._s = bs;
-      if (this.bar) this.bar.remove();
+      if (this.bar) { const t = this.bar.querySelector('.vks-pick:not([data-bye])'); if (t) bar.append(t); this.bar.remove(); }
       (this.box && this.box.isConnected ? this.box : items).before(this.bar = bar);
     }
     const see = new Set(rows.map(r => r.id));
@@ -299,7 +318,7 @@ const List = {
     let t = bar.querySelector('.vks-pick:not([data-bye])');
     if (!sel) { if (t) this.bye(t); return; }
     const mode = !run ? 'sel' : sel.size ? 'more' : 'run';
-    if (!t) { t = h('div', { class: 'vks-pick' }); bar.append(t); move(t, [{ height: 0, opacity: 0 }, { height: '28px', opacity: 1 }]); }
+    if (!t) { t = h('div', { class: 'vks-pick' }); bar.append(t); move(t, [{ height: 0, marginTop: 0, opacity: 0 }, { height: '28px', marginTop: '4px', opacity: 1 }]); }
     if (t.dataset.m !== mode) {
       const btn = (n, f, x) => h('button', { type: 'button', onclick: f, ...x }, n);
       t.dataset.m = mode;
@@ -313,8 +332,9 @@ const List = {
     if (!run) { put(t.querySelector('.vks-all'), full ? 'Снять' : 'Все'); t.querySelector('.vks-red').disabled = !sel.size; put(t.querySelector('.vks-end'), sel.size ? 'Отмена' : 'Готово'); }
   },
   bye(el) {
+    const o = getComputedStyle(el).opacity, m = getComputedStyle(el).marginTop;
     el.dataset.bye = '';
-    move(el, [{ height: el.offsetHeight + 'px', opacity: 1 }, { height: 0, opacity: 0 }], 200).then(() => el.remove());
+    move(el, [{ height: el.offsetHeight + 'px', marginTop: m, opacity: o }, { height: 0, marginTop: 0, opacity: 0 }], 200).then(() => el.remove());
   },
   row(r) {
     return h('a', { class: 'vks-row', href: this.href(r.id), 'data-p': String(r.id), onclick: e => {
@@ -327,9 +347,11 @@ const List = {
   },
   // Строки не пересоздаём: новые проявляются, ушедшие сворачиваются, остальные едут на место
   draw(rows, say, now, fade) {
-    const box = this.box, kids = this.kids, first = !kids.size, y = box.scrollTop, end = y + box.clientHeight, seen = t => t < end && t + 64 > y;
+    const box = this.box, kids = this.kids, first = !kids.size, y = box.scrollTop, end = y + box.clientHeight, seen = t => t < end && t + 62 > y;
     const live = new Set(rows.map(r => r.id)), was = new Map(), order = [...kids.keys()].filter(id => live.has(id)), next = rows.map(r => r.id).filter(id => kids.has(id));
-    const moved = !fade && !first && order.some((id, i) => next[i] !== id);
+    // строка встала выше прежних — им тоже ехать
+    let fresh = false;
+    const moved = !fade && !first && (order.some((id, i) => next[i] !== id) || rows.some(r => (kids.has(r.id) ? fresh : (fresh = true, false))));
     if (moved) for (const id of order) was.set(id, kids.get(id).offsetTop);
     for (const [id, el] of kids) if (!live.has(id)) { kids.delete(id); if (fade || !seen(el.offsetTop)) el.remove(); else this.bye(el); }
     const none = box.querySelector('.vks-none'); if (none) none.remove();
@@ -394,33 +416,32 @@ const LIST_CSS = `
 [data-vks-tag]::after { max-width: 96px; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
 .ConvoHeader__title[data-vks-held]::before { content: 'прочтение скрыто'; order: 9; flex: none; margin-left: 8px; font: 400 12px/16px var(--vkui--font_family_base, sans-serif); color: var(--vkui--color_text_secondary); }
 [data-vks-adm]::before { content: '★'; margin-right: 4px; font: 11px/1 system-ui, sans-serif; }
-.vks-mi .vks-tg { margin-left: auto; }
+.vks-mi { color: var(--vkui--color_text_primary); } .vks-mi .vks-tg { margin-left: auto; }
 .vks-mi[aria-checked] .ActionsMenuAction__title { flex: none; } .vks-mi[aria-checked="true"] .ActionsMenuAction__icon { color: var(--vkui--color_icon_accent); }
 .vks-mi .ActionsMenuAction__icon { color: var(--vkui--color_icon_secondary); }
 .ConvoList[data-vks-own] { position: relative; }
 .ConvoList[data-vks-own] .ConvoList__items { position: absolute; inset: 0; visibility: hidden; opacity: 0; pointer-events: none; }
-.vks-lb { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; padding: 2px 12px 4px 20px; font: 13px/18px var(--vkui--font_family_base, sans-serif); }
+.vks-lb { flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 4px; padding: 2px 12px 4px 20px; font: 13px/18px var(--vkui--font_family_base, sans-serif); }
 .vks-words { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 14px; max-height: 112px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--vkui--color_icon_tertiary) transparent; }
 .vks-tpl svg { display: block; }
-.vks-words button { flex: none; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vks-tx, var(--vkui--color_text_secondary)); }
-.vks-words button[style] { --vks-tx: color-mix(in srgb, var(--vks-tc) 65%, var(--vkui--color_text_primary)); }
-.vks-words button:hover { color: var(--vks-tx, var(--vkui--color_text_primary)); }
-.vks-words button[aria-pressed="true"] { color: var(--vks-tx, var(--vkui--color_text_primary)); box-shadow: inset 0 -2px 0 currentColor; }
+.vks-words button { flex: none; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vkui--color_text_secondary); }
+.vks-words button:hover { color: var(--vkui--color_text_primary); }
+.vks-words button[aria-pressed="true"] { color: var(--vkui--color_text_primary); box-shadow: inset 0 -2px 0 currentColor; }
 .vks-words button:focus-visible { outline: 2px solid var(--vkui--color_stroke_accent); outline-offset: -2px; }
 button.vks-sort { padding: 0; border: 0; background: none; cursor: pointer; }
 .vks-words button, .vks-pick button, .vks-sort { transition: color .15s, background-color .15s, box-shadow .15s, opacity .15s; }
-.vks-pick { flex: 1 0 100%; overflow: hidden; display: flex; gap: 14px; align-items: center; } .vks-pick span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--vkui--color_text_primary); }
-.vks-pick button { padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vkui--color_text_secondary); } .vks-pick button:hover { color: var(--vkui--color_text_primary); } .vks-pick .vks-red { color: #e5736b; } .vks-pick button:disabled { opacity: .45; cursor: default; }
-.vks-row[aria-checked] { position: relative; user-select: none; } .vks-row[aria-checked]::before { content: ''; position: absolute; left: 44px; top: 38px; width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--vkui--color_icon_secondary); background: var(--vkui--color_background_content); transition: border .15s, background-color .15s, opacity .18s, scale .18s; }
+.vks-pick { flex: 1 0 100%; margin-top: 4px; overflow: hidden; display: flex; gap: 14px; align-items: center; } .vks-pick span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--vkui--color_text_primary); }
+.vks-pick button { padding: 5px 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--vkui--color_text_secondary); } .vks-pick button:hover { color: var(--vkui--color_text_primary); } .vks-pick .vks-red { color: #e5736b; } [scheme="vkcom_light"] .vks-pick .vks-red, [scheme="bright_light"] .vks-pick .vks-red { color: #b32d36; } .vks-pick button:disabled { opacity: .45; cursor: default; }
+.vks-row[aria-checked] { position: relative; user-select: none; } .vks-row[aria-checked]::before { content: ''; position: absolute; left: 44px; top: 37px; width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--vkui--color_icon_secondary); background: var(--vkui--color_background_content); transition: border .15s, background-color .15s, opacity .18s, scale .18s; }
 @starting-style { .vks-row[aria-checked]::before { opacity: 0; scale: .5; } }
-.vks-row[aria-checked="true"] { background: var(--vkui--color_transparent--active); } .vks-row[aria-checked="true"]::before { border: 5px solid var(--vkui--color_background_accent); background: #fff; }
+.vks-row[aria-checked="true"] { background: var(--vkui--color_transparent--active); } .vks-row[aria-checked="true"]::before { color: var(--vkui--color_background_accent); border-color: currentColor; background: currentColor; }
 .vks-sort { position: relative; flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--vkui--color_icon_secondary); }
 .vks-sort:hover { background: var(--vkui--color_transparent--hover); } .vks-sort.vks-on { color: var(--vkui--color_icon_accent); } .vks-sort:focus-within { outline: 2px solid var(--vkui--color_stroke_accent); }
 .vks-sort select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; } .vks-sort option { color: #111; background: #fff; }
 .vks-ml { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 1px 8px 52px; scrollbar-width: thin; scrollbar-color: var(--vkui--color_icon_tertiary) transparent; }
-.vks-row { display: grid; grid-template: 'a h' 20px 'a m' 20px / 48px minmax(0, 1fr); column-gap: 12px; align-content: center; height: 64px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; color: var(--vkui--color_text_primary); text-decoration: none !important; font: 13px/20px var(--vkui--font_family_base, sans-serif); }
-.vks-row { transition: background-color .15s; content-visibility: auto; contain-intrinsic-size: auto 64px; } .vks-row[data-q] { opacity: .5; } .vks-row[data-bye], .vks-pick[data-bye] { overflow: hidden; pointer-events: none; }
-.vks-row:hover { background: var(--vkui--color_transparent--hover); } .vks-row[aria-current] { background: var(--vkui--color_transparent--active); } .vks-row:focus-visible { outline: 2px solid var(--vkui--color_stroke_accent); outline-offset: -2px; }
+.vks-row { display: grid; grid-template: 'a h' 20px 'a m' 20px / 48px minmax(0, 1fr); column-gap: 12px; align-content: center; height: 62px; box-sizing: border-box; padding: 0 12px; border-radius: 8px; color: var(--vkui--color_text_primary); text-decoration: none !important; font: 13px/20px var(--vkui--font_family_base, sans-serif); }
+.vks-row { transition: background-color .15s; content-visibility: auto; contain-intrinsic-size: auto 62px; } .vks-row[data-q] { opacity: .5; } .vks-row[data-bye], .vks-pick[data-bye] { overflow: hidden; pointer-events: none; }
+.vks-row:hover { background: var(--vkui--color_transparent--hover); } .vks-row[aria-current]:not([aria-checked="false"]) { background: var(--vkui--color_transparent--active); } .vks-row:focus-visible { outline: 2px solid var(--vkui--color_stroke_accent); outline-offset: -2px; }
 .vks-av { grid-area: a; align-self: center; width: 48px; height: 48px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; font: 500 18px/1 var(--vkui--font_family_base, sans-serif); color: #fff; }
 .vks-l1, .vks-l2 { display: flex; align-items: center; gap: 8px; min-width: 0; } .vks-l1 { grid-area: h; } .vks-l2 { grid-area: m; color: var(--vkui--color_text_secondary); }
 .vks-nm { flex: 1; min-width: 0; display: flex; align-items: center; font-weight: 500; } .vks-nm > span, .vks-l2 > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .vks-l2 > span { flex: 1; }

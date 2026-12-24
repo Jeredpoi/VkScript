@@ -75,13 +75,22 @@ const Store = {
   // ops: {k:'put', m} | {k:'del', p, c, self, away, t} | {k:'back', p, c}
   apply(ops) {
     if (!ops.length) return;
+    // удаление отмечаем в памяти сразу, не дожидаясь базы: ВК вот-вот уберёт сообщение, и вставка должна встать на его место без рывка
+    for (const o of ops) if (o.k === 'del') {
+      o.t = o.t || Date.now();
+      const pc = this.peers.get(o.p), m = pc && pc.map && pc.map.get(o.c);
+      if (m && !m.d) { pc.map.set(o.c, { ...m, d: o.t, dw: o.self ? 'self' : o.away ? 'away' : '' }); pc.sorted = null; }
+    }
     this.queue(async () => {
       const tx = this.db.transaction('msgs', 'readwrite'), st = tx.objectStore('msgs'), fin = done(tx);
       const got = new Map(), touched = new Map();
       let del = 0;
+      // читаем всё одной пачкой: по одному ждать каждый ответ базы дольше
+      const keys = new Map(ops.map(o => { const p = o.m ? o.m.p : o.p, c = o.m ? o.m.c : o.c; return [p + '_' + c, [p, c]]; }));
+      await Promise.all([...keys].map(async ([k, v]) => got.set(k, await rq(st.get(v)))));
       for (const o of ops) {
         const p = o.m ? o.m.p : o.p, c = o.m ? o.m.c : o.c, key = p + '_' + c;
-        const old = got.has(key) ? got.get(key) : await rq(st.get([p, c]));
+        const old = got.get(key);
         let now = null;
         if (o.k === 'put') now = this.merge(old, o.m);
         else if (o.k === 'del' && old && !old.d) { now = { ...old, d: o.t || Date.now(), dw: o.self ? 'self' : o.away ? 'away' : '' }; if (!o.self && !old.o) del++; }
@@ -148,7 +157,7 @@ const Store = {
   sorted(pc) {
     if (!pc.sorted) {
       const a = [...pc.map.values()].sort((x, y) => x.c - y.c);
-      pc.sorted = { live: a.filter(m => !m.d).map(m => m.c), dead: a.filter(m => Store.shown(m)) };
+      pc.sorted = { live: a.filter(m => !m.d).map(m => m.c), dead: a.filter(m => Store.shown(m)), ed: a.some(m => m.v) };
     }
     return pc.sorted;
   },
