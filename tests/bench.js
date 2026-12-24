@@ -177,17 +177,24 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.evaluate(() => fetch('https://api.vk.com/method/messages.markAsPlayed', { method: 'POST', body: new URLSearchParams({ peer_id: 201, cmid: 1 }) })); ok(tag + ': прослушивание не отправлено', !sent.slice(n0).some(x => x[0] === 'messages.markAsPlayed'), sent.slice(n0));
     await p.click('.opt:has-text("голосовые")'); await p.keyboard.press('Alt+KeyV');
     await p.click('.ConvoListItem[data-peer-id="203"]', { button: 'right' }); await p.click('.vks-mi:has-text("В начало чата")'); q = await p.evaluate(() => routes.at(-1)); ok(tag + ': в начало чата', q.peerId === 203 && q.cmid === 1, q);
+    // пока идёт удаление, запрос разницы ждёт; потерянный при сбросе ответ не вешает очередь
+    await p.evaluate(() => { window.lateClear = 0; window.failPeer = 0; fill(40); }); await p.click('button.vks-sort'); await p.waitForSelector('.vks-row[data-p="1012"]'); await p.waitForTimeout(500);
+    await p.click('.vks-row[data-p="1003"]'); await p.click('.vks-row[data-p="1012"]', { modifiers: ['Shift'] }); await p.click('.vks-pick >> text=Удалить'); await p.evaluate(() => { window.dropPeer = 1005; }); await p.click('.pop >> text=Удалить >> nth=-1');
+    await p.waitForTimeout(300); const gd = () => sent.filter(x => x[0] === 'messages.getDiff').length, g0 = gd(); await p.evaluate(() => { fetch('https://api.vk.com/method/messages.getDiff', { method: 'POST', body: new URLSearchParams({ v: 1 }) }).then(() => { window.diffAt = performance.now(); }); }); await p.waitForTimeout(700); q = gd() - g0;
+    await p.evaluate(() => { vkState.meta.resyncCount++; poke(); }); await p.waitForFunction(() => window.diffAt, null, { timeout: 9000 });
+    ok(tag + ': сброс ждёт конца удаления', q === 0 && gd() - g0 === 1, q); q = await p.evaluate(() => [[...vkState.convos.keys()].filter(x => x >= 1003 && x < 1013).length, document.querySelector('.vks-pick').textContent, document.querySelectorAll('.vks-row[data-p="1005"]').length]);
+    ok(tag + ': потерянный ответ не вешает очередь', q[0] === 0 && q[2] === 0 && q[1].includes('Готово'), q); await p.click('.vks-end'); await p.waitForTimeout(400);
     // догрузка всех чатов, Shift, обновление страницы посреди удаления
     const pick = () => p.$eval('.vks-pick span', e => e.textContent), all = () => p.waitForFunction(() => { const e = document.querySelector('.vks-pick span'); return e && !e.textContent.includes('загружено') && document.querySelectorAll('.vks-row').length > 60; }, null, { timeout: 9000 });
     await p.evaluate(() => { window.lateClear = 0; window.failPeer = 0; fill(70); }); await p.click('button.vks-sort'); await p.click('.vks-pick >> text=Все'); await all();
     l = (await p.$$('.vks-row')).length; q = await pick(); ok(tag + ': «Все» берёт и догруженные', +q.split(' ')[1] === l - 1, [q, l]); await p.click('.vks-pick >> text=Снять');
-    await p.click('.vks-row[data-p="1010"]'); await p.click('.vks-row[data-p="1029"]', { modifiers: ['Shift'] }); q = await pick(); ok(tag + ': Shift выделяет подряд', q === 'Выбрано 20', q);
-    await p.click('.vks-pick >> text=Удалить'); await p.click('.pop >> text=Удалить >> nth=-1'); await p.waitForTimeout(900); await p.click('.vks-row[data-p="1040"]'); q = await p.evaluate(() => [document.querySelector('.vks-more').textContent, document.querySelectorAll('.vks-row[data-q]').length]); ok(tag + ': во время удаления можно выбирать', q[0] === 'Удалить ещё 1' && q[1] > 5, q);
+    await p.click('.vks-row[data-p="1020"]'); await p.click('.vks-row[data-p="1039"]', { modifiers: ['Shift'] }); q = await pick(); ok(tag + ': Shift выделяет подряд', q === 'Выбрано 20', q);
+    await p.click('.vks-pick >> text=Удалить'); await p.click('.pop >> text=Удалить >> nth=-1'); await p.waitForTimeout(900); await p.click('.vks-row[data-p="1045"]'); q = await p.evaluate(() => [document.querySelector('.vks-more').textContent, document.querySelectorAll('.vks-row[data-q]').length]); ok(tag + ': во время удаления можно выбирать', q[0] === 'Удалить ещё 1' && q[1] > 5, q);
     await p.click('.vks-more'); await p.click('.pop >> text=Удалить >> nth=-1'); q = await pick(); ok(tag + ': добавилось в очередь', / из 21$/.test(q), q);
     await p.evaluate(() => fetch('https://api.vk.com/method/users.get', { method: 'POST', body: new URLSearchParams({ access_token: 'СЕКРЕТ' }) }));
     await go(); await p.waitForSelector('.vks-pick', { timeout: 4000 }); q = +(await pick()).split(' ')[1];
     { const [d] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => vksReport())]), t = require('fs').readFileSync(await d.path(), 'utf8'), j = JSON.parse(t); ok(tag + ': отчёт пережил обновление и без личного', j.события.some(x => x[1] === 'удалён') && j.события.some(x => x[1] === 'страница') && !/СЕКРЕТ|Примеров|Чат №|Сообщение \d|Договорились|"10\d\d"/.test(t), t.slice(0, 600)); }
-    ok(tag + ': после обновления страницы остаток отмечен', q > 5 && q < 20, q); await p.click('.vks-pick >> text=Отмена'); await p.waitForTimeout(400);
+    ok(tag + ': после обновления страницы остаток отмечен', q > 5 && q < 20, q); await p.click('.vks-end'); await p.waitForTimeout(400);
     // аналитика
     const st = m => p.evaluate(async m => (await fetch('https://api.vk.com/method/' + m, { method: 'POST', body: new URLSearchParams({ events: '[]' }) })).json(), m), n1 = sent.length;
     q = [await st('statEvents.addWeb'), await st('stats.trackEvents')]; ok(tag + ': аналитика не уходит, ответ верный', sent.length === n1 && q.every(x => Array.isArray(x.response.failed_ids)), q);
@@ -209,7 +216,7 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     q = await p.evaluate(() => window.acts); ok(tag + ': удалены только выбранные', q.map(x => x.join()).sort().join(' ') === 'clear,-300 clear,201 clear,204', q);
     q = await p.evaluate(() => [fr.filter((x, i) => !i || x !== fr[i - 1]), !!window.keep && keep.isConnected]); ok(tag + ': удаление без рывков', q[0].at(-1) === 0 && q[0].length > 3 && q[0].every((x, i) => !i || x <= q[0][i - 1]) && q[1], q);
     l = await rows(); ok(tag + ': неудачный остался выбранным', l.length === 5 && (await p.getAttribute('.vks-row[data-p="201"]', 'aria-checked')) === 'true', l);
-    await p.click('.vks-pick >> text=Отмена'); await p.waitForTimeout(400); ok(tag + ': выбор закрылся', !(await p.$('.vks-pick')));
+    await p.click('.vks-end'); await p.waitForTimeout(400); ok(tag + ': выбор закрылся', !(await p.$('.vks-pick')));
     // скорость фона
     await p.keyboard.press('Alt+KeyV'); await p.click('nav >> text=Фон'); await p.click('text=Все чаты'); await p.click('text=Город'); await p.click('button[aria-label="Ночной Токио"]'); await p.click('text=Этот чат'); await p.click('text=Как везде'); await p.waitForSelector('.vks-bg video + canvas');
     await p.keyboard.press('Alt+KeyV'); await p.waitForTimeout(900);

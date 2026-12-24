@@ -179,7 +179,10 @@ const Net = {
         if (c && c.stop) return Promise.resolve(new Response(c.answer || '{"response":1}', { status: 200, headers: { 'content-type': 'application/json' } }));
         if (c) args = [input, { ...init, body: c.body }];
       } catch (e) { console.warn('[VERDICT ВК]', e); }
-      const t = performance.now(), pr = of.apply(this, args);
+      const t = performance.now();
+      // пока удаляем чаты, ВК не сбрасывает список: запрос разницы ждёт конца удаления
+      const calm = List.run && /\/method\/messages\.getDiff(?:\?|$)/.test(String(input && input.url || input)) && List.calm(init && init.signal || input && input.signal);
+      const pr = calm ? calm.then(() => of.apply(this, args)) : of.apply(this, args);
       try {
         const url = String(input && input.url || input);
         if (Net.want(url)) pr.then(r => { if (r.ok) return r.clone().json().then(j => Net.onJson(url, j, init && init.body, t)); }).catch(() => {});
