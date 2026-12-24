@@ -177,6 +177,13 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.evaluate(() => fetch('https://api.vk.com/method/messages.markAsPlayed', { method: 'POST', body: new URLSearchParams({ peer_id: 201, cmid: 1 }) })); ok(tag + ': прослушивание не отправлено', !sent.slice(n0).some(x => x[0] === 'messages.markAsPlayed'), sent.slice(n0));
     await p.click('.opt:has-text("голосовые")'); await p.keyboard.press('Alt+KeyV');
     await p.click('.ConvoListItem[data-peer-id="203"]', { button: 'right' }); await p.click('.vks-mi:has-text("В начало чата")'); q = await p.evaluate(() => routes.at(-1)); ok(tag + ': в начало чата', q.peerId === 203 && q.cmid === 1, q);
+    // догрузка всех чатов, Shift, обновление страницы посреди удаления
+    const pick = () => p.$eval('.vks-pick span', e => e.textContent), all = () => p.waitForFunction(() => { const e = document.querySelector('.vks-pick span'); return e && !e.textContent.includes('загружено') && document.querySelectorAll('.vks-row').length > 60; }, null, { timeout: 9000 });
+    await p.evaluate(() => { window.lateClear = 0; window.failPeer = 0; fill(70); }); await p.click('button.vks-sort'); await p.click('.vks-pick >> text=Все'); await all();
+    l = (await p.$$('.vks-row')).length; q = await pick(); ok(tag + ': «Все» берёт и догруженные', +q.split(' ')[1] === l - 1, [q, l]); await p.click('.vks-pick >> text=Снять');
+    await p.click('.vks-row[data-p="1010"]'); await p.click('.vks-row[data-p="1029"]', { modifiers: ['Shift'] }); q = await pick(); ok(tag + ': Shift выделяет подряд', q === 'Выбрано 20', q);
+    await p.click('.vks-pick >> text=Удалить'); await p.click('.pop >> text=Удалить >> nth=-1'); await p.waitForTimeout(1300); await go(); await p.waitForSelector('.vks-pick', { timeout: 4000 }); q = +(await pick()).split(' ')[1];
+    ok(tag + ': после обновления страницы остаток отмечен', q > 5 && q < 18, q); await p.click('.vks-pick >> text=Отмена'); await p.waitForTimeout(400);
     // аналитика
     const st = m => p.evaluate(async m => (await fetch('https://api.vk.com/method/' + m, { method: 'POST', body: new URLSearchParams({ events: '[]' }) })).json(), m), n1 = sent.length;
     q = [await st('statEvents.addWeb'), await st('stats.trackEvents')]; ok(tag + ': аналитика не уходит, ответ верный', sent.length === n1 && q.every(x => Array.isArray(x.response.failed_ids)), q);
