@@ -245,7 +245,7 @@ const List = {
     if (!this.f && !Cfg.v.sort && !sel) { this.off(); return; }
     const now = peerNow();
     const say = r => { const m = r.m, w = r.k === 'chat' && !m.isOut && m.authorId ? this.title(num(m.authorId)).split(' ')[0] + ': ' : m.isOut ? 'Вы: ' : ''; return m.kind !== 'Normal' ? '' : w + (Array.from(this.text(m).replace(/\s+/g, ' ')).slice(0, 120).join('') || 'Вложение'); };
-    const sig = JSON.stringify(rows.map(r => [r.id, r.n, r.un, r.mk, r.m.cmid, r.m.updatedAt, say(r), r.tag, r.id === now, !!sel && sel.has(r.id), this.queued(r.id), Quiet.on(r.id)]).concat([[!!sel]]));
+    const sig = JSON.stringify(rows.map(r => [r.id, r.n, r.un, r.mk, r.m.cmid, r.m.updatedAt, say(r), r.tag, r.id === now, !!sel && sel.has(r.id), this.queued(r.id)]).concat([[!!sel]]));
     let from = -1;
     if (!this.box || !this.box.isConnected) {
       this.off();
@@ -329,7 +329,7 @@ const List = {
   fill(el, r, text, now) {
     const sel = this.sel, at = (k, v) => { if (el.getAttribute(k) !== v) v === null ? el.removeAttribute(k) : el.setAttribute(k, v); };
     at('aria-current', r.id === now ? 'true' : null); const q = this.queued(r.id); at('data-q', q ? '' : null); at('aria-checked', sel ? String(q || sel.has(r.id)) : null); at('role', sel ? 'checkbox' : null);
-    const ph = this.photo(r.id), t = num(r.m.sentAt), time = t ? sameDay(t, Date.now()) ? hm(t) : dm(t) : '', ghost = Quiet.on(r.id), sig = JSON.stringify([r.n, r.un, r.mk, text, time, r.tag, ghost, ph]);
+    const ph = this.photo(r.id), t = num(r.m.sentAt), time = t ? sameDay(t, Date.now()) ? hm(t) : dm(t) : '', sig = JSON.stringify([r.n, r.un, r.mk, text, time, r.tag, ph]);
     if (el._s === sig) return;
     el._s = sig;
     const letter = () => h('span', { class: 'vks-av' }, (Array.from(r.n)[0] || '').toUpperCase());
@@ -338,7 +338,6 @@ const List = {
     el._ph = ph;
     const nm = h('span', { class: 'vks-nm' }, h('span', {}, r.n));
     if (r.tag) Tags.put(nm, r.id);
-    if (ghost) nm.setAttribute('data-vks-ghost', '');
     const rest = [h('span', { class: 'vks-l1' }, nm, time ? h('time', {}, time) : null), h('span', { class: 'vks-l2' }, h('span', {}, text), r.un || r.mk ? h('i', {}, r.un ? String(r.un) : '') : null)];
     if (av === el.firstChild) { while (av.nextSibling) av.nextSibling.remove(); el.append(...rest); } else el.replaceChildren(av, ...rest);
   },
@@ -371,10 +370,9 @@ const LIST_CSS = `
 [data-vks-tag]::after { content: attr(data-vks-tag); display: inline-block; flex: 0 0 auto; margin-left: 6px; padding: 0 5px; border-radius: 4px; font: 500 11px/16px var(--vkui--font_family_base, sans-serif); white-space: nowrap; vertical-align: 1px;
   color: color-mix(in srgb, var(--vks-tc) 78%, var(--vkui--color_text_primary, #e1e3e6)); background: color-mix(in srgb, var(--vks-tc) 18%, transparent); }
 [data-vks-tag]::after { max-width: 96px; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
-[data-vks-ghost]::before { content: ''; display: inline-block; flex: none; width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; background: var(--vkui--color_icon_secondary);
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M3 3l14 14M8 5c6-1 9 3 10 5-.5 1-1.300 2.200-2.500 3.200M5 6.500C3.500 7.600 2.500 9 2 10c1 2 4 6 9 5'/%3E%3C/svg%3E") center / contain no-repeat; }
-[data-vks-adm]::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 4px; vertical-align: -1px; background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 1.500l2.600 5.500 6 .8-4.400 4.200 1.100 6L10 15.100 4.700 18l1.100-6L1.400 7.800l6-.8z'/%3E%3C/svg%3E") center / contain no-repeat; }
+[data-vks-adm]::before { content: '★'; margin-right: 4px; font: 11px/1 system-ui, sans-serif; }
+.vks-mi .vks-tg { margin-left: auto; }
+.vks-mi[aria-checked] .ActionsMenuAction__title { flex: none; } .vks-mi[aria-checked="true"] .ActionsMenuAction__icon { color: var(--vkui--color_icon_accent); }
 .vks-mi .ActionsMenuAction__icon { color: var(--vkui--color_icon_secondary); }
 .ConvoList[data-vks-own] { position: relative; }
 .ConvoList[data-vks-own] .ConvoList__items { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }

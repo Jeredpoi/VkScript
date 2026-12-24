@@ -4,7 +4,7 @@ const Panel = {
   start() {
     this.host = h('div', { id: 'vks-panel' });
     this.root = this.host.attachShadow({ mode: 'open' });
-    sheet(this.root, CHAT_CSS + PANEL_CSS);
+    sheet(this.root, CHAT_CSS + PANEL_CSS + TOGGLE_CSS);
     this.btn = h('button', { type: 'button', class: 'fab', title: 'VERDICT ВК (Alt+V)', 'aria-label': 'VERDICT ВК', onclick: () => this.toggle() }, icon('trash', 19), h('span', { class: 'cnt', hidden: true }));
     this.box = h('section', { class: 'box', role: 'dialog', 'aria-label': 'VERDICT ВК', tabindex: '-1', hidden: true });
     this.tst = h('div', { class: 'toast', role: 'status' });

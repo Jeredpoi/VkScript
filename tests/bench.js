@@ -96,14 +96,15 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     z = await hit('messages.send', { message: 'x' }); ok(tag + ': отправка сообщений не задета', z[0].length === 1);
     // невидимка одного чата
     await p.click('text=Нечиталка во всех чатах'); await p.click('text=Неписалка во всех чатах');
-    await p.click('.ConvoListItem[data-peer-id="201"]', { button: 'right' }); await p.click('.vks-mi:has-text("Включить неписалку")'); await p.waitForTimeout(150); await p.click('.ConvoListItem[data-peer-id="201"]', { button: 'right' }); await p.click('.vks-mi:has-text("Включить нечиталку")'); await p.waitForTimeout(150);
+    await p.click('.ConvoListItem[data-peer-id="201"]', { button: 'right' }); await p.click('.vks-mi:has-text("Неписалка")'); await p.click('.vks-mi:has-text("Нечиталка")'); await p.waitForTimeout(250);
+    ok(tag + ': переключаются на месте', (await p.$$('.vks-mi[aria-checked="true"]')).length === 2); await p.screenshot({ path: `${OUT}/${tag}-16.png` }); await p.mouse.click(900, 20); await p.waitForTimeout(200);
     const two = async () => [(await hit('messages.markAsRead', { peer_id: 201, mark_conversation_as_read: 0 }))[0].length, (await hit('messages.setActivity', { peer_id: 201, type: 'typing' }))[0].length, (await hit('messages.markAsRead', { peer_id: 203, mark_conversation_as_read: 0 }))[0].length, (await hit('messages.setActivity', { peer_id: 203, type: 'typing' }))[0].length];
     let q = await two(); ok(tag + ': невидимка только в одном чате', q.join() === '0,0,1,1', q);
     z = await hit('execute', { code }); ok(tag + ': и в связке', !/markAsRead/.test(z[0][0][1].code), z);
-    ok(tag + ': чат помечен', await p.$eval('.ConvoListItem[data-peer-id="201"] .ConvoTitle', e => e.hasAttribute('data-vks-ghost')));
-    await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Включить неписалку'); await p.waitForTimeout(200);
+    ok(tag + ': в списке без значков', !(await p.$('[data-vks-ghost]')));
+    await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Неписалка'); await p.waitForTimeout(200); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
     z = await hit('messages.setActivity', { peer_id: P, type: 'typing' }); ok(tag + ': невидимка из шапки чата', !z[0].length, z);
-    await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Выключить неписалку');
+    await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Неписалка'); ok(tag + ': выключается там же', (await p.getAttribute('.menu button:has-text("Неписалка")', 'aria-checked')) === 'false'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
     // аватарки
     await p.click('nav >> text=Вид'); await p.click('text=Квадрат'); await p.waitForTimeout(200);
     q = await p.$$eval('.MEAvatar, .MEAvatar__imgWrapper, .BasicAvatar, .BasicAvatar__noImg', a => [...new Set(a.map(e => { const c = getComputedStyle(e); return c.borderRadius + c.clipPath; }))]); ok(tag + ': аватарки квадратные', q.join() === '0pxnone', q);

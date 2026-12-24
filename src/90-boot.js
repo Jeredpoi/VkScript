@@ -1,7 +1,7 @@
 // ───── запуск ─────
 Log.start();
 Net.hook();
-sheet(D, CHAT_CSS + BG_CSS + LIST_CSS);
+sheet(D, CHAT_CSS + BG_CSS + LIST_CSS + TOGGLE_CSS);
 Look.start();
 Chat.start();
 Tags.start();

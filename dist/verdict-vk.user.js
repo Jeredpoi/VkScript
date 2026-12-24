@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.8.1
+// @version      0.8.2
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -191,7 +191,7 @@ const Log = {
   report() {
     const s = List.state(), a = s && List.all(), fl = List.st && List.st.featureFlags, c = s && [...s.convos.values()].find(c => List.last(c)), it = c && List.last(c);
     const out = {
-      версия: '0.8.1', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
+      версия: '0.8.2', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
       чатов: s && s.convos.size, людей: s && s.peers && s.peers.size, ещё: a && a.hasMore, сбросов: s && s.meta && s.meta.resyncCount,
       выбрано: List.sel && List.sel.size, удаляется: List.run && { i: List.run.i, n: List.run.n }, загрузка: !!List.loading,
       роутер: !!List.router(), вёрстка: [...new Set([...D.querySelectorAll('.ConvoList, .ConvoList > *, .ConvoList__items > *')].map(e => String(e.className)))].slice(0, 30),
@@ -875,8 +875,7 @@ const Tags = {
   sync() {
     for (const el of D.querySelectorAll('.ConvoListItem[data-peer-id] .ConvoTitle')) this.put(el, num(el.closest('[data-peer-id]').dataset.peerId));
     const p = peerNow();
-    for (const el of D.querySelectorAll('.ConvoHeader__title')) { this.put(el, p); el.toggleAttribute('data-vks-ghost', !!p && Quiet.on(p)); }
-    for (const el of D.querySelectorAll('.ConvoListItem[data-peer-id]')) el.querySelector('.ConvoTitle')?.toggleAttribute('data-vks-ghost', Quiet.on(num(el.dataset.peerId)));
+    for (const el of D.querySelectorAll('.ConvoHeader__title')) this.put(el, p);
     for (const el of D.querySelectorAll(AUTHOR)) { const a = el.closest('article.ConvoHistory__messageBlock'), i = a && Chat.who(a); if (i && i.a) { this.put(el, i.a); el.toggleAttribute('data-vks-adm', Cfg.v.adm && List.admin(i.p, i.a)); } }
   },
   menu(e) {
@@ -897,11 +896,12 @@ const Tags = {
   },
   // Пункты: [значок, подпись, действие]. who — человек в беседе, если меню открыли на нём
   acts(p, x, y, who = p) {
-    const quiet = (k, i, n) => [i, (Quiet[k](p) ? 'Выключить ' : 'Включить ') + n, () => Quiet.flip(k, p)];
+    // четвёртое — состояние: такой пункт переключается на месте, меню не закрывается
+    const quiet = (k, i, n) => [i, n, () => Quiet.flip(k, p), () => !!Quiet[k](p)];
     return [
       List.router() ? ['card', 'Открыть профиль чата', () => List.panel(p)] : null,
       who < 2e9 ? ['user', 'Открыть профиль VK', () => List.profile(who)] : null,
-      null, ...(who === p ? [quiet('type', 'nopen', 'неписалку'), quiet('read', 'eye', 'нечиталку')] : []),
+      null, ...(who === p ? [quiet('type', 'nopen', 'Неписалка'), quiet('read', 'eye', 'Нечиталка')] : []),
       0,
       ['tag', this.of(who) ? 'Изменить тег' : 'Поставить тег', () => setTimeout(() => this.edit(who, x, y), 0)],
       who === p && List.router() ? ['up', 'В начало чата', () => List.open(p, 1)] : null,
@@ -918,7 +918,7 @@ const Tags = {
       const box = last.parentNode;
       if (box.querySelector('.vks-mi')) return;
       const line = () => h('div', { role: 'separator', class: 'ActionsMenuAction__separator vks-ms' });
-      const btn = ([i, t, f]) => h('button', { type: 'button', role: 'menuitem', class: 'ActionsMenuAction ActionsMenuAction--secondary ActionsMenuAction--size-regular vks-mi', onclick: f }, h('i', { class: 'ActionsMenuAction__icon' }, icon(i, 20)), h('span', { class: 'ActionsMenuAction__title' }, t));
+      const btn = ([i, t, f, on]) => this.flips(h('button', { type: 'button', role: 'menuitem', class: 'ActionsMenuAction ActionsMenuAction--secondary ActionsMenuAction--size-regular vks-mi', onclick: on ? null : f }, h('i', { class: 'ActionsMenuAction__icon' }, icon(i, 20)), h('span', { class: 'ActionsMenuAction__title' }, t)), f, on);
       const all = this.acts(p, x, y), cut = all.indexOf(0), up = all.slice(0, cut), mid = up.indexOf(null, 2);
       box.prepend(...up.slice(0, mid).filter(Boolean).map(btn), line(), ...up.slice(mid).filter(Boolean).map(btn), line());
       box.append(line(), ...all.slice(cut).filter(Boolean).map(btn));
@@ -926,10 +926,18 @@ const Tags = {
     };
     requestAnimationFrame(look);
   },
+  flips(b, f, on) {
+    if (!on) return b;
+    const show = () => b.setAttribute('aria-checked', String(on()));
+    b.setAttribute('role', 'menuitemcheckbox'); b.append(h('span', { class: 'vks-tg', 'aria-hidden': 'true' })); show();
+    // щелчок не отдаём ВК: он закрыл бы меню
+    b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); f(); show(); });
+    return b;
+  },
   // Рядом может стоять VK Next: одинаковые пункты оставляем его
   same(box) {
-    const its = [...box.querySelectorAll('.ActionsMenuAction')], alien = its.filter(b => !b.classList.contains('vks-mi')).map(b => b.textContent).join('|');
-    for (const w of ['профиль чата', 'профиль VK', 'неписалку', 'нечиталку']) if (alien.includes(w)) for (const b of its) if (b.classList.contains('vks-mi') && b.textContent.includes(w)) b.remove();
+    const its = [...box.querySelectorAll('.ActionsMenuAction')], alien = its.filter(b => !b.classList.contains('vks-mi')).map(b => b.textContent).join('|').toLowerCase();
+    for (const w of ['профиль чата', 'профиль vk', 'неписалк', 'нечиталк']) if (alien.includes(w)) for (const b of its) if (b.classList.contains('vks-mi') && b.textContent.toLowerCase().includes(w)) b.remove();
     for (const l of box.querySelectorAll('.vks-ms')) if (!l.previousElementSibling || l.previousElementSibling.matches('.ActionsMenuAction__separator')) l.remove();
   },
   // ВК посчитал место до наших пунктов и высоту закрепил: если меню вылезло за окно, поднимаем его
@@ -964,7 +972,7 @@ const Tags = {
       e.preventDefault();
       const bs = [...e.currentTarget.children], n = bs.length, i = bs.indexOf(e.target);
       bs[i < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus({ preventScroll: true });
-    } }, it.map(([i, t, f]) => h('button', { type: 'button', role: 'menuitem', onclick: () => { this.close(); f(); } }, icon(i, 20), t))), x, y);
+    } }, it.map(([i, t, f, on]) => this.flips(h('button', { type: 'button', role: 'menuitem', onclick: on ? null : () => { this.close(); f(); } }, icon(i, 20), t), f, on))), x, y);
     this.box.firstChild.focus({ preventScroll: true });
   },
   // Окно сначала гаснет, потом уходит; фокус возвращаем туда, откуда открыли
@@ -986,6 +994,11 @@ const Tags = {
     inp.focus(); inp.select();
   },
 };
+const TOGGLE_CSS = `
+.vks-tg { position: relative; flex: none; width: 28px; height: 16px; margin-left: auto; border-radius: 8px; background: color-mix(in srgb, currentColor 25%, transparent); transition: background-color .15s; }
+.vks-tg::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: translate .15s; }
+[aria-checked="true"] > .vks-tg { background: var(--vkui--color_background_accent_themed, #5181b8); } [aria-checked="true"] > .vks-tg::after { translate: 12px; }
+`;
 
 // ───── список чатов ─────
 // ВК держит все загруженные чаты в своём хранилище. При отборе или своём порядке рисуем список из него, поверх списка ВК
@@ -1234,7 +1247,7 @@ const List = {
     if (!this.f && !Cfg.v.sort && !sel) { this.off(); return; }
     const now = peerNow();
     const say = r => { const m = r.m, w = r.k === 'chat' && !m.isOut && m.authorId ? this.title(num(m.authorId)).split(' ')[0] + ': ' : m.isOut ? 'Вы: ' : ''; return m.kind !== 'Normal' ? '' : w + (Array.from(this.text(m).replace(/\s+/g, ' ')).slice(0, 120).join('') || 'Вложение'); };
-    const sig = JSON.stringify(rows.map(r => [r.id, r.n, r.un, r.mk, r.m.cmid, r.m.updatedAt, say(r), r.tag, r.id === now, !!sel && sel.has(r.id), this.queued(r.id), Quiet.on(r.id)]).concat([[!!sel]]));
+    const sig = JSON.stringify(rows.map(r => [r.id, r.n, r.un, r.mk, r.m.cmid, r.m.updatedAt, say(r), r.tag, r.id === now, !!sel && sel.has(r.id), this.queued(r.id)]).concat([[!!sel]]));
     let from = -1;
     if (!this.box || !this.box.isConnected) {
       this.off();
@@ -1318,7 +1331,7 @@ const List = {
   fill(el, r, text, now) {
     const sel = this.sel, at = (k, v) => { if (el.getAttribute(k) !== v) v === null ? el.removeAttribute(k) : el.setAttribute(k, v); };
     at('aria-current', r.id === now ? 'true' : null); const q = this.queued(r.id); at('data-q', q ? '' : null); at('aria-checked', sel ? String(q || sel.has(r.id)) : null); at('role', sel ? 'checkbox' : null);
-    const ph = this.photo(r.id), t = num(r.m.sentAt), time = t ? sameDay(t, Date.now()) ? hm(t) : dm(t) : '', ghost = Quiet.on(r.id), sig = JSON.stringify([r.n, r.un, r.mk, text, time, r.tag, ghost, ph]);
+    const ph = this.photo(r.id), t = num(r.m.sentAt), time = t ? sameDay(t, Date.now()) ? hm(t) : dm(t) : '', sig = JSON.stringify([r.n, r.un, r.mk, text, time, r.tag, ph]);
     if (el._s === sig) return;
     el._s = sig;
     const letter = () => h('span', { class: 'vks-av' }, (Array.from(r.n)[0] || '').toUpperCase());
@@ -1327,7 +1340,6 @@ const List = {
     el._ph = ph;
     const nm = h('span', { class: 'vks-nm' }, h('span', {}, r.n));
     if (r.tag) Tags.put(nm, r.id);
-    if (ghost) nm.setAttribute('data-vks-ghost', '');
     const rest = [h('span', { class: 'vks-l1' }, nm, time ? h('time', {}, time) : null), h('span', { class: 'vks-l2' }, h('span', {}, text), r.un || r.mk ? h('i', {}, r.un ? String(r.un) : '') : null)];
     if (av === el.firstChild) { while (av.nextSibling) av.nextSibling.remove(); el.append(...rest); } else el.replaceChildren(av, ...rest);
   },
@@ -1360,10 +1372,9 @@ const LIST_CSS = `
 [data-vks-tag]::after { content: attr(data-vks-tag); display: inline-block; flex: 0 0 auto; margin-left: 6px; padding: 0 5px; border-radius: 4px; font: 500 11px/16px var(--vkui--font_family_base, sans-serif); white-space: nowrap; vertical-align: 1px;
   color: color-mix(in srgb, var(--vks-tc) 78%, var(--vkui--color_text_primary, #e1e3e6)); background: color-mix(in srgb, var(--vks-tc) 18%, transparent); }
 [data-vks-tag]::after { max-width: 96px; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
-[data-vks-ghost]::before { content: ''; display: inline-block; flex: none; width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; background: var(--vkui--color_icon_secondary);
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M3 3l14 14M8 5c6-1 9 3 10 5-.5 1-1.300 2.200-2.500 3.200M5 6.500C3.500 7.600 2.500 9 2 10c1 2 4 6 9 5'/%3E%3C/svg%3E") center / contain no-repeat; }
-[data-vks-adm]::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 4px; vertical-align: -1px; background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 1.500l2.600 5.500 6 .8-4.400 4.200 1.100 6L10 15.100 4.700 18l1.100-6L1.400 7.800l6-.8z'/%3E%3C/svg%3E") center / contain no-repeat; }
+[data-vks-adm]::before { content: '★'; margin-right: 4px; font: 11px/1 system-ui, sans-serif; }
+.vks-mi .vks-tg { margin-left: auto; }
+.vks-mi[aria-checked] .ActionsMenuAction__title { flex: none; } .vks-mi[aria-checked="true"] .ActionsMenuAction__icon { color: var(--vkui--color_icon_accent); }
 .vks-mi .ActionsMenuAction__icon { color: var(--vkui--color_icon_secondary); }
 .ConvoList[data-vks-own] { position: relative; }
 .ConvoList[data-vks-own] .ConvoList__items { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
@@ -1773,7 +1784,7 @@ const Panel = {
   start() {
     this.host = h('div', { id: 'vks-panel' });
     this.root = this.host.attachShadow({ mode: 'open' });
-    sheet(this.root, CHAT_CSS + PANEL_CSS);
+    sheet(this.root, CHAT_CSS + PANEL_CSS + TOGGLE_CSS);
     this.btn = h('button', { type: 'button', class: 'fab', title: 'VERDICT ВК (Alt+V)', 'aria-label': 'VERDICT ВК', onclick: () => this.toggle() }, icon('trash', 19), h('span', { class: 'cnt', hidden: true }));
     this.box = h('section', { class: 'box', role: 'dialog', 'aria-label': 'VERDICT ВК', tabindex: '-1', hidden: true });
     this.tst = h('div', { class: 'toast', role: 'status' });
@@ -1985,7 +1996,7 @@ const Panel = {
       this.flag('Быстрое открытие чатов', 'fast'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
       this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }),
-      h('p', { class: 'ver' }, 'Версия 0.8.1'));
+      h('p', { class: 'ver' }, 'Версия 0.8.2'));
   },
 
   // ── детали
@@ -2091,7 +2102,7 @@ input[type="color"] { width: 20px; height: 20px; padding: 0; border: 0; border-r
 // ───── запуск ─────
 Log.start();
 Net.hook();
-sheet(D, CHAT_CSS + BG_CSS + LIST_CSS);
+sheet(D, CHAT_CSS + BG_CSS + LIST_CSS + TOGGLE_CSS);
 Look.start();
 Chat.start();
 Tags.start();

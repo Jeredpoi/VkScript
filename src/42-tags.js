@@ -35,8 +35,7 @@ const Tags = {
   sync() {
     for (const el of D.querySelectorAll('.ConvoListItem[data-peer-id] .ConvoTitle')) this.put(el, num(el.closest('[data-peer-id]').dataset.peerId));
     const p = peerNow();
-    for (const el of D.querySelectorAll('.ConvoHeader__title')) { this.put(el, p); el.toggleAttribute('data-vks-ghost', !!p && Quiet.on(p)); }
-    for (const el of D.querySelectorAll('.ConvoListItem[data-peer-id]')) el.querySelector('.ConvoTitle')?.toggleAttribute('data-vks-ghost', Quiet.on(num(el.dataset.peerId)));
+    for (const el of D.querySelectorAll('.ConvoHeader__title')) this.put(el, p);
     for (const el of D.querySelectorAll(AUTHOR)) { const a = el.closest('article.ConvoHistory__messageBlock'), i = a && Chat.who(a); if (i && i.a) { this.put(el, i.a); el.toggleAttribute('data-vks-adm', Cfg.v.adm && List.admin(i.p, i.a)); } }
   },
   menu(e) {
@@ -57,11 +56,12 @@ const Tags = {
   },
   // Пункты: [значок, подпись, действие]. who — человек в беседе, если меню открыли на нём
   acts(p, x, y, who = p) {
-    const quiet = (k, i, n) => [i, (Quiet[k](p) ? 'Выключить ' : 'Включить ') + n, () => Quiet.flip(k, p)];
+    // четвёртое — состояние: такой пункт переключается на месте, меню не закрывается
+    const quiet = (k, i, n) => [i, n, () => Quiet.flip(k, p), () => !!Quiet[k](p)];
     return [
       List.router() ? ['card', 'Открыть профиль чата', () => List.panel(p)] : null,
       who < 2e9 ? ['user', 'Открыть профиль VK', () => List.profile(who)] : null,
-      null, ...(who === p ? [quiet('type', 'nopen', 'неписалку'), quiet('read', 'eye', 'нечиталку')] : []),
+      null, ...(who === p ? [quiet('type', 'nopen', 'Неписалка'), quiet('read', 'eye', 'Нечиталка')] : []),
       0,
       ['tag', this.of(who) ? 'Изменить тег' : 'Поставить тег', () => setTimeout(() => this.edit(who, x, y), 0)],
       who === p && List.router() ? ['up', 'В начало чата', () => List.open(p, 1)] : null,
@@ -78,7 +78,7 @@ const Tags = {
       const box = last.parentNode;
       if (box.querySelector('.vks-mi')) return;
       const line = () => h('div', { role: 'separator', class: 'ActionsMenuAction__separator vks-ms' });
-      const btn = ([i, t, f]) => h('button', { type: 'button', role: 'menuitem', class: 'ActionsMenuAction ActionsMenuAction--secondary ActionsMenuAction--size-regular vks-mi', onclick: f }, h('i', { class: 'ActionsMenuAction__icon' }, icon(i, 20)), h('span', { class: 'ActionsMenuAction__title' }, t));
+      const btn = ([i, t, f, on]) => this.flips(h('button', { type: 'button', role: 'menuitem', class: 'ActionsMenuAction ActionsMenuAction--secondary ActionsMenuAction--size-regular vks-mi', onclick: on ? null : f }, h('i', { class: 'ActionsMenuAction__icon' }, icon(i, 20)), h('span', { class: 'ActionsMenuAction__title' }, t)), f, on);
       const all = this.acts(p, x, y), cut = all.indexOf(0), up = all.slice(0, cut), mid = up.indexOf(null, 2);
       box.prepend(...up.slice(0, mid).filter(Boolean).map(btn), line(), ...up.slice(mid).filter(Boolean).map(btn), line());
       box.append(line(), ...all.slice(cut).filter(Boolean).map(btn));
@@ -86,10 +86,18 @@ const Tags = {
     };
     requestAnimationFrame(look);
   },
+  flips(b, f, on) {
+    if (!on) return b;
+    const show = () => b.setAttribute('aria-checked', String(on()));
+    b.setAttribute('role', 'menuitemcheckbox'); b.append(h('span', { class: 'vks-tg', 'aria-hidden': 'true' })); show();
+    // щелчок не отдаём ВК: он закрыл бы меню
+    b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); f(); show(); });
+    return b;
+  },
   // Рядом может стоять VK Next: одинаковые пункты оставляем его
   same(box) {
-    const its = [...box.querySelectorAll('.ActionsMenuAction')], alien = its.filter(b => !b.classList.contains('vks-mi')).map(b => b.textContent).join('|');
-    for (const w of ['профиль чата', 'профиль VK', 'неписалку', 'нечиталку']) if (alien.includes(w)) for (const b of its) if (b.classList.contains('vks-mi') && b.textContent.includes(w)) b.remove();
+    const its = [...box.querySelectorAll('.ActionsMenuAction')], alien = its.filter(b => !b.classList.contains('vks-mi')).map(b => b.textContent).join('|').toLowerCase();
+    for (const w of ['профиль чата', 'профиль vk', 'неписалк', 'нечиталк']) if (alien.includes(w)) for (const b of its) if (b.classList.contains('vks-mi') && b.textContent.toLowerCase().includes(w)) b.remove();
     for (const l of box.querySelectorAll('.vks-ms')) if (!l.previousElementSibling || l.previousElementSibling.matches('.ActionsMenuAction__separator')) l.remove();
   },
   // ВК посчитал место до наших пунктов и высоту закрепил: если меню вылезло за окно, поднимаем его
@@ -124,7 +132,7 @@ const Tags = {
       e.preventDefault();
       const bs = [...e.currentTarget.children], n = bs.length, i = bs.indexOf(e.target);
       bs[i < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus({ preventScroll: true });
-    } }, it.map(([i, t, f]) => h('button', { type: 'button', role: 'menuitem', onclick: () => { this.close(); f(); } }, icon(i, 20), t))), x, y);
+    } }, it.map(([i, t, f, on]) => this.flips(h('button', { type: 'button', role: 'menuitem', onclick: on ? null : () => { this.close(); f(); } }, icon(i, 20), t), f, on))), x, y);
     this.box.firstChild.focus({ preventScroll: true });
   },
   // Окно сначала гаснет, потом уходит; фокус возвращаем туда, откуда открыли
@@ -146,3 +154,8 @@ const Tags = {
     inp.focus(); inp.select();
   },
 };
+const TOGGLE_CSS = `
+.vks-tg { position: relative; flex: none; width: 28px; height: 16px; margin-left: auto; border-radius: 8px; background: color-mix(in srgb, currentColor 25%, transparent); transition: background-color .15s; }
+.vks-tg::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: translate .15s; }
+[aria-checked="true"] > .vks-tg { background: var(--vkui--color_background_accent_themed, #5181b8); } [aria-checked="true"] > .vks-tg::after { translate: 12px; }
+`;
