@@ -5,7 +5,7 @@ let bad = 0;
 const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === undefined ? '' : JSON.stringify(x)); if (!v) bad++; };
 (async () => {
   const b = await chromium.launch();
-  await Promise.all([true, false].map(async flat => {
+  await Promise.all([true, false].filter(f => !process.env.VIEW || (process.env.VIEW === 'flat') === f).map(async flat => {
     const tag = flat ? 'flat' : 'bubble', { ctx, p, push, sent, store, errs, go } = await open(b, { flat });
     const drop = c => { store.splice(store.findIndex(m => m.conversation_message_id === c), 1); };
     const txt = s => p.$$eval(s, a => a.map(x => x.innerText));
@@ -177,6 +177,10 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.evaluate(() => fetch('https://api.vk.com/method/messages.markAsPlayed', { method: 'POST', body: new URLSearchParams({ peer_id: 201, cmid: 1 }) })); ok(tag + ': прослушивание не отправлено', !sent.slice(n0).some(x => x[0] === 'messages.markAsPlayed'), sent.slice(n0));
     await p.click('.opt:has-text("голосовые")'); await p.keyboard.press('Alt+KeyV');
     await p.click('.ConvoListItem[data-peer-id="203"]', { button: 'right' }); await p.click('.vks-mi:has-text("В начало чата")'); q = await p.evaluate(() => routes.at(-1)); ok(tag + ': в начало чата', q.peerId === 203 && q.cmid === 1, q);
+    // аналитика
+    const st = m => p.evaluate(async m => (await fetch('https://api.vk.com/method/' + m, { method: 'POST', body: new URLSearchParams({ events: '[]' }) })).json(), m), n1 = sent.length;
+    q = [await st('statEvents.addWeb'), await st('stats.trackEvents')]; ok(tag + ': аналитика не уходит, ответ верный', sent.length === n1 && q.every(x => Array.isArray(x.response.failed_ids)), q);
+    await st('stats.get'); ok(tag + ': статистика сообществ работает', sent.at(-1)[0] === 'stats.get'); await p.keyboard.press('Alt+KeyV'); await p.click('nav >> text=Настройки'); await p.click('.opt:has-text("аналитики")'); await st('statEvents.addWeb'); ok(tag + ': аналитику можно вернуть', sent.at(-1)[0] === 'statEvents.addWeb'); await p.click('.opt:has-text("аналитики")'); await p.keyboard.press('Alt+KeyV');
     // места хватает — меню остаётся у курсора
     q = await p.$eval('.ConvoListItem[data-peer-id="201"]', e => { const r = e.getBoundingClientRect(); return [r.left + 80, r.top + 20]; });
     await p.setViewportSize({ width: 1500, height: 950 }); await p.mouse.click(...q, { button: 'right' }); await p.waitForSelector('.vks-mi'); await p.waitForTimeout(700);
@@ -189,10 +193,12 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.click('.vks-pick >> text=Удалить'); await p.screenshot({ path: `${OUT}/${tag}-10.png` });
     ok(tag + ': до подтверждения ничего не удалено', !(await p.evaluate(() => window.acts)) && (await txt('.pop .names div')).length === 3);
     await p.click('.pop >> text=Отмена'); ok(tag + ': отмена', !(await p.evaluate(() => window.acts)));
-    await p.evaluate(() => { window.failPeer = 201; }); await p.click('.vks-pick >> text=Удалить'); await p.click('.pop >> text=Удалить >> nth=-1'); await p.waitForTimeout(2200);
+    // покадрово: строка только сворачивается и не возвращается, соседние узлы те же
+    await p.evaluate(() => { window.failPeer = 201; window.lateClear = 700; window.fr = []; window.keep = document.querySelector('.vks-row[data-p="203"]'); const t0 = performance.now(), f = () => { const e = document.querySelector('.vks-row[data-p="204"]'); fr.push(e ? Math.round(e.getBoundingClientRect().height) : 0); if (performance.now() - t0 < 4000) requestAnimationFrame(f); }; f(); }); await p.click('.vks-pick >> text=Удалить'); await p.click('.pop >> text=Удалить >> nth=-1'); await p.waitForTimeout(2200);
     q = await p.evaluate(() => window.acts); ok(tag + ': удалены только выбранные', q.map(x => x.join()).sort().join(' ') === 'clear,-300 clear,201 clear,204', q);
+    q = await p.evaluate(() => [fr.filter((x, i) => !i || x !== fr[i - 1]), !!window.keep && keep.isConnected]); ok(tag + ': удаление без рывков', q[0].at(-1) === 0 && q[0].length > 3 && q[0].every((x, i) => !i || x <= q[0][i - 1]) && q[1], q);
     l = await rows(); ok(tag + ': неудачный остался выбранным', l.length === 5 && (await p.getAttribute('.vks-row[data-p="201"]', 'aria-checked')) === 'true', l);
-    await p.click('.vks-pick >> text=Отмена'); await p.waitForTimeout(200); ok(tag + ': выбор закрылся', !(await p.$('.vks-pick')));
+    await p.click('.vks-pick >> text=Отмена'); await p.waitForTimeout(400); ok(tag + ': выбор закрылся', !(await p.$('.vks-pick')));
     // скорость фона
     await p.keyboard.press('Alt+KeyV'); await p.click('nav >> text=Фон'); await p.click('text=Все чаты'); await p.click('text=Город'); await p.click('button[aria-label="Ночной Токио"]'); await p.click('text=Этот чат'); await p.click('text=Как везде'); await p.waitForSelector('.vks-bg video + canvas');
     await p.keyboard.press('Alt+KeyV'); await p.waitForTimeout(900);

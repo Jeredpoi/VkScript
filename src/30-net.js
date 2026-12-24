@@ -1,5 +1,5 @@
 // ───── что приходит от ВК ─────
-// Читаем копии ответов: своих запросов скрипт не шлёт и ответы не меняет. Исключение — нечиталка и неписалка (Quiet)
+// Читаем копии ответов: своих запросов скрипт не шлёт и ответы не меняет. Исключение — нечиталка, неписалка и аналитика (Quiet)
 const F_OUT = 2, F_DEL = 128, F_ALL = 131072;
 
 function bestPhoto(sizes, min) {
@@ -88,6 +88,8 @@ const Quiet = {
   bans(m, p, by) { return m === 'messages.markAsPlayed' ? Cfg.v.noPlayed : m === 'messages.setActivity' ? this.type(p) : m === 'messages.markAsRead' ? this.read(p) && String(by) !== '1' : m === 'messages.markReactionsAsRead' && this.read(p); },
   // null — пропустить как есть, { stop } — не отправлять, { body } — отправить изменённое
   cut(url, body) {
+    // аналитика: ВК ждёт в ответе список непринятых событий
+    if (Cfg.v.noStat && /\/method\/(?:statEvents\.\w+|stats\.track\w+)/.test(url)) return { stop: true, answer: '{"response":{"failed_ids":[]}}' };
     if (!Cfg.v.noRead && !Cfg.v.noType && !Cfg.v.noPlayed && !Object.keys(Cfg.v.readOf).length && !Object.keys(Cfg.v.typeOf).length) return null;
     const m = /\/method\/([\w.]+)/.exec(url);
     if (!m) return null;
@@ -173,7 +175,7 @@ const Net = {
       let args = arguments;
       try {
         const c = Quiet.cut(String(input && input.url || input), init && init.body);
-        if (c && c.stop) return Promise.resolve(new Response('{"response":1}', { status: 200, headers: { 'content-type': 'application/json' } }));
+        if (c && c.stop) return Promise.resolve(new Response(c.answer || '{"response":1}', { status: 200, headers: { 'content-type': 'application/json' } }));
         if (c) args = [input, { ...init, body: c.body }];
       } catch (e) { console.warn('[VERDICT ВК]', e); }
       const pr = of.apply(this, args);
