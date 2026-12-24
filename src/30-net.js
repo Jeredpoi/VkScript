@@ -75,24 +75,34 @@ function lpOps(list) {
 
 // Нечиталка и неписалка: «прочитано» и «печатает» не уходят к ВК. Пункт «Прочитать» в меню чата работает как обычно
 const Quiet = {
-  bans(m, by) { return m === 'messages.setActivity' ? Cfg.v.noType : m === 'messages.markAsRead' ? Cfg.v.noRead && String(by) !== '1' : m === 'messages.markReactionsAsRead' && Cfg.v.noRead; },
+  // у чата может быть своё значение, оно важнее общего
+  read: p => Cfg.v.readOf[p] ?? Cfg.v.noRead,
+  type: p => Cfg.v.typeOf[p] ?? Cfg.v.noType,
+  on(p) { return !!(this.read(p) || this.type(p)); },
+  // k: read | type
+  flip(k, p) {
+    const m = { ...Cfg.v[k + 'Of'] }, v = !this[k](p);
+    if (v === Cfg.v[k === 'read' ? 'noRead' : 'noType']) delete m[p]; else m[p] = v;
+    Cfg.set({ [k + 'Of']: m });
+  },
+  bans(m, p, by) { return m === 'messages.setActivity' ? this.type(p) : m === 'messages.markAsRead' ? this.read(p) && String(by) !== '1' : m === 'messages.markReactionsAsRead' && this.read(p); },
   // null — пропустить как есть, { stop } — не отправлять, { body } — отправить изменённое
   cut(url, body) {
-    if (!Cfg.v.noRead && !Cfg.v.noType) return null;
+    if (!Cfg.v.noRead && !Cfg.v.noType && !Object.keys(Cfg.v.readOf).length && !Object.keys(Cfg.v.typeOf).length) return null;
     const m = /\/method\/([\w.]+)/.exec(url);
     if (!m) return null;
     const json = typeof body === 'string' && body[0] === '{' ? JSON.parse(body) : null;
     const form = json ? null : body instanceof FormData ? body : new URLSearchParams(typeof body === 'string' || body instanceof URLSearchParams ? body : '');
     const q = new URL(url, location.href).searchParams, get = k => (json ? json[k] : form.get(k)) ?? q.get(k);
-    if (m[1] !== 'execute' && m[1] !== 'batch.call') return this.bans(m[1], get('mark_conversation_as_read')) ? { stop: true } : null;
+    if (m[1] !== 'execute' && m[1] !== 'batch.call') return this.bans(m[1], num(get('peer_id')), get('mark_conversation_as_read')) ? { stop: true } : null;
     // в связке с другими запросами подменяем лишний безобидным, чтобы не сбить порядок ответов
     const key = m[1] === 'execute' ? 'code' : 'requests', was = get(key);
     let now = was;
-    if (key === 'code') now = String(was || '').replace(/API\.(messages\.\w+)\((\{[^{}]*\})\)/g, (all, n, a) => (this.bans(n, (/"mark_conversation_as_read":"?(\d)/.exec(a) || [])[1]) ? 'API.utils.getServerTime({})' : all));
+    if (key === 'code') now = String(was || '').replace(/API\.(messages\.\w+)\((\{[^{}]*\})\)/g, (all, n, a) => (this.bans(n, num((/"?peer_id"?\s*:\s*"?(-?\d+)/.exec(a) || [])[1]), (/"?mark_conversation_as_read"?\s*:\s*"?(\d)/.exec(a) || [])[1]) ? 'API.utils.getServerTime({})' : all));
     else if (was) {
       const list = typeof was === 'string' ? JSON.parse(was) : was;
       let hit = false;
-      const out = list.map(r => (this.bans(r.method, r.params && r.params.mark_conversation_as_read) ? (hit = true, { ...r, method: 'utils.getServerTime' }) : r));
+      const out = list.map(r => (this.bans(r.method, num(r.params && r.params.peer_id), r.params && r.params.mark_conversation_as_read) ? (hit = true, { ...r, method: 'utils.getServerTime' }) : r));
       if (hit) now = typeof was === 'string' ? JSON.stringify(out) : out;
     }
     if (now === was) return null;

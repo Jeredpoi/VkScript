@@ -86,7 +86,7 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     const hit = async (m, x) => { const n = sent.length, r = await p.evaluate(([m, x]) => vkApi(m, x), [m, x]); return [sent.slice(n), r.response]; };
     const code = 'var res1=API.messages.markAsRead({"peer_id":201,"up_to_cmid":9,"mark_conversation_as_read":0});var res0=fork(API.users.get({}));return [wait(res0),res1];';
     ok(tag + ': без нечиталки всё уходит', (await hit('messages.markAsRead', { peer_id: 201 }))[0].length === 1 && (await hit('messages.setActivity', { type: 'typing' }))[0].length === 1 && (await hit('execute', { code }))[0][0][1].code === code);
-    await p.click('text=Не отмечать прочитанным'); await p.click('text=Не показывать, что я печатаю');
+    await p.click('text=Нечиталка во всех чатах'); await p.click('text=Неписалка во всех чатах');
     let z = await hit('messages.markAsRead', { peer_id: 201, mark_conversation_as_read: 0 });
     ok(tag + ': «прочитано» не уходит', !z[0].length && z[1] === 1, z);
     z = await hit('messages.setActivity', { type: 'typing' }); ok(tag + ': «печатает» не уходит', !z[0].length && z[1] === 1, z);
@@ -94,16 +94,35 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     z = await hit('execute', { code, v: '5.2' }); ok(tag + ': из связки вырезано только «прочитано»', !/markAsRead/.test(z[0][0][1].code) && /API\.users\.get/.test(z[0][0][1].code) && /getServerTime/.test(z[0][0][1].code) && z[0][0][1].v === '5.2', z);
     z = await hit('batch.call', { requests: JSON.stringify([{ id: '0', method: 'messages.markAsRead', params: {} }, { id: '1', method: 'users.get', params: {} }]) }); ok(tag + ': и из пакета', JSON.parse(z[0][0][1].requests).map(r => r.method).join() === 'utils.getServerTime,users.get', z);
     z = await hit('messages.send', { message: 'x' }); ok(tag + ': отправка сообщений не задета', z[0].length === 1);
+    // невидимка одного чата
+    await p.click('text=Нечиталка во всех чатах'); await p.click('text=Неписалка во всех чатах');
+    await p.click('.ConvoListItem[data-peer-id="201"]', { button: 'right' }); await p.click('.vks-mi:has-text("Включить неписалку")'); await p.waitForTimeout(150); await p.click('.ConvoListItem[data-peer-id="201"]', { button: 'right' }); await p.click('.vks-mi:has-text("Включить нечиталку")'); await p.waitForTimeout(150);
+    const two = async () => [(await hit('messages.markAsRead', { peer_id: 201, mark_conversation_as_read: 0 }))[0].length, (await hit('messages.setActivity', { peer_id: 201, type: 'typing' }))[0].length, (await hit('messages.markAsRead', { peer_id: 203, mark_conversation_as_read: 0 }))[0].length, (await hit('messages.setActivity', { peer_id: 203, type: 'typing' }))[0].length];
+    let q = await two(); ok(tag + ': невидимка только в одном чате', q.join() === '0,0,1,1', q);
+    z = await hit('execute', { code }); ok(tag + ': и в связке', !/markAsRead/.test(z[0][0][1].code), z);
+    ok(tag + ': чат помечен', await p.$eval('.ConvoListItem[data-peer-id="201"] .ConvoTitle', e => e.hasAttribute('data-vks-ghost')));
+    await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Включить неписалку'); await p.waitForTimeout(200);
+    z = await hit('messages.setActivity', { peer_id: P, type: 'typing' }); ok(tag + ': невидимка из шапки чата', !z[0].length, z);
+    await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Выключить неписалку');
+    // аватарки
+    await p.click('nav >> text=Вид'); await p.click('text=Квадрат'); await p.waitForTimeout(200);
+    q = await p.$$eval('.MEAvatar, .MEAvatar__imgWrapper, .BasicAvatar, .BasicAvatar__noImg', a => [...new Set(a.map(e => { const c = getComputedStyle(e); return c.borderRadius + c.clipPath; }))]); ok(tag + ': аватарки квадратные', q.join() === '0pxnone', q);
+    await p.screenshot({ path: `${OUT}/${tag}-8.png` }); await p.click('text=Круг'); await p.click('nav >> text=Настройки');
     await p.click('text=Очистить историю'); await p.click('text=Точно?'); await p.waitForTimeout(600);
     ok(tag + ': очистка', !(await p.$('.vks-ghost')));
     // теги
     await p.keyboard.press('Alt+KeyV');
-    await p.click('.ConvoListItem[data-peer-id="203"]', { button: 'right' }); await p.click('.vks-mi'); await p.fill('.pop .inp', 'Работа'); await p.click('.dot >> nth=3'); await p.screenshot({ path: `${OUT}/${tag}-6.png` });
+    await p.click('.ConvoListItem[data-peer-id="203"]', { button: 'right' }); await p.click('.vks-mi:has-text("тег")'); await p.fill('.pop .inp', 'Работа'); await p.click('.dot >> nth=3'); await p.screenshot({ path: `${OUT}/${tag}-6.png` });
     await p.keyboard.press('Enter'); await p.waitForTimeout(300);
     const after = s => p.$eval(s, e => getComputedStyle(e, '::after').content);
     ok(tag + ': тег у чата', (await after('.ConvoListItem[data-peer-id="203"] .ConvoTitle')) === '"Работа"');
-    await p.click('article .ConvoMessageHeader__authorLink:text("Ольга Образцова")', { button: 'right' }); await p.fill('.pop .inp', 'Опаздывает'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+    await p.click('article .ConvoMessageHeader__authorLink:text("Ольга Образцова")', { button: 'right' }); await p.click('.menu >> text=Поставить тег'); await p.fill('.pop .inp', 'Опаздывает'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
     ok(tag + ': тег у автора в беседе и у его чата', (await after('article .ConvoMessageHeader__authorLink:text("Ольга Образцова")')) === '"Опаздывает"' && (await after('.ConvoListItem[data-peer-id="202"] .ConvoTitle')) === '"Опаздывает"');
+    // меню у нижнего края не уезжает за окно
+    await p.setViewportSize({ width: 1500, height: 610 }); await p.waitForTimeout(200);
+    await p.click('.ConvoListItem[data-peer-id="202"]', { button: 'right' }); await p.waitForSelector('.vks-mi'); await p.waitForTimeout(300);
+    let mr = await p.$eval('.ActionsMenu', e => { const r = e.getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; }); ok(tag + ': меню целиком в окне', mr[0] >= 0 && mr[1] <= mr[2], mr);
+    await p.screenshot({ path: `${OUT}/${tag}-9.png` }); await p.click('.ActionsMenuAction:has-text("Закрепить")'); await p.setViewportSize({ width: 1500, height: 950 }); await p.waitForTimeout(200);
     // отбор и порядок
     const rows = () => p.$$eval('.vks-row .vks-nm > span', a => a.map(x => x.textContent)), word = async w => { await p.click(`.vks-words button:text-is("${w}")`); await p.waitForTimeout(250); return rows(); };
     ok(tag + ': пока ничего не выбрано — список ВК', !(await p.$('.vks-ml')));
@@ -122,6 +141,33 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.screenshot({ path: `${OUT}/${tag}-7.png` });
     await p.selectOption('.vks-sort select', ''); await p.waitForTimeout(300);
     ok(tag + ': вернулся список ВК', !(await p.$('.vks-ml')) && await p.isVisible('.ConvoListItem'));
+    // профили и переход к сообщению — внутри ВК, без перезагрузки
+    await p.evaluate(() => { window.mark = 1; window.routes = []; });
+    await p.click('.ConvoListItem[data-peer-id="203"]', { button: 'right' }); await p.click('.vks-mi:has-text("профиль чата")'); await p.click('.ConvoListItem[data-peer-id="203"]', { button: 'right' }); await p.click('.vks-mi:has-text("профиль VK")');
+    q = await p.evaluate(() => routes.map(r => [r.kind, r.peerId || r.screenName].join())); ok(tag + ': профили', q.join(' ') === 'PeerPanel,203 ScreenNameProxyRoute,id203', q);
+    push([10004, 34, 0, 9100, P + 1, Math.floor(Date.now() / 1000), 'Лишнее', { from: '204' }, {}, 0, 9100, 0], [10002, 34, F_ALL, P + 1]); await p.waitForTimeout(500);
+    await p.keyboard.press('Alt+KeyV'); await p.click('nav >> text=Журнал'); await p.click('.bar >> text="Все"'); await p.waitForSelector('.chat');
+    ok(tag + ': в журнале имя беседы', (await txt('.chat'))[0] === 'Поездка на выходные', await txt('.chat')); await p.screenshot({ path: `${OUT}/${tag}-11.png` });
+    await p.click('.chat'); await p.waitForTimeout(200); q = await p.evaluate(() => [window.mark, routes.at(-1)]); ok(tag + ': переход без перезагрузки', q[0] === 1 && q[1].kind === 'ConvoRoute' && q[1].peerId === 2000000002, q);
+    await p.keyboard.press('Alt+KeyV'); await p.evaluate(() => { window.acts = undefined; });
+    ok(tag + ': чаты подгружаются заранее', await p.evaluate(() => warm.type === 'MessagesHistoryWarmUp' && warm.convos.length > 3 && vkFlags().vkm_skip_history_cleanup === true));
+    // чистка: выбираем, подтверждаем, удаляет сам ВК
+    await p.click('button.vks-sort'); await p.waitForSelector('.vks-row[aria-checked]');
+    await p.click('.vks-pick >> text=Все'); ok(tag + ': «Все» не трогает закреплённые', (await p.$$('.vks-row[aria-checked="true"]')).length === 6 && (await p.getAttribute(`.vks-row[data-p="${P}"]`, 'aria-checked')) === 'false');
+    await p.click('.vks-pick >> text=Все'); await p.click('.vks-row[data-p="204"]'); await p.click('.vks-row[data-p="-300"]'); await p.click('.vks-row[data-p="201"]');
+    await p.click('.vks-pick >> text=Удалить'); await p.screenshot({ path: `${OUT}/${tag}-10.png` });
+    ok(tag + ': до подтверждения ничего не удалено', !(await p.evaluate(() => window.acts)) && (await txt('.pop .names div')).length === 3);
+    await p.click('.pop >> text=Отмена'); ok(tag + ': отмена', !(await p.evaluate(() => window.acts)));
+    await p.evaluate(() => { window.failPeer = 201; }); await p.click('.vks-pick >> text=Удалить'); await p.click('.pop >> text=Удалить >> nth=-1'); await p.waitForTimeout(2200);
+    q = await p.evaluate(() => window.acts); ok(tag + ': удалены только выбранные', q.map(x => x.join()).sort().join(' ') === 'clear,-300 clear,201 clear,204', q);
+    l = await rows(); ok(tag + ': неудачный остался выбранным', l.length === 5 && (await p.getAttribute('.vks-row[data-p="201"]', 'aria-checked')) === 'true', l);
+    await p.click('.vks-pick >> text=Отмена'); await p.waitForTimeout(200); ok(tag + ': выбор закрылся', !(await p.$('.vks-pick')));
+    // скорость фона
+    await p.keyboard.press('Alt+KeyV'); await p.click('nav >> text=Фон'); await p.click('text=Все чаты'); await p.click('text=Город'); await p.click('button[aria-label="Ночной Токио"]'); await p.click('text=Этот чат'); await p.click('text=Как везде'); await p.waitForSelector('.vks-bg video + canvas');
+    await p.keyboard.press('Alt+KeyV'); await p.waitForTimeout(900);
+    q = await p.evaluate(() => { const c = s => getComputedStyle(document.querySelector(s)).backgroundColor; return [c('.side_bar_inner'), c('.VKCOMMessenger__reforgedRoot')]; });
+    ok(tag + ': меню слева на той же подложке', q[0] === q[1] && !/, 0\)|transparent/.test(q[0]), q); await p.screenshot({ path: `${OUT}/${tag}-12.png` });
+    ok(tag + ': фон идёт медленно', (await p.$eval('.vks-bg video', v => v.playbackRate)) === .25);
     ok(tag + ': без ошибок', !errs.length, errs);
     await ctx.close();
   }));

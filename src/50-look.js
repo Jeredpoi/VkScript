@@ -16,11 +16,17 @@ const wallOf = b => b.k === 'wall' && WALLS.find(w => w.id === b.id) || null;
 const wallSrc = w => (w.k === 'p' ? `${PHOTOS}${w.id}.mp4` : `https://assets.mixkit.co/videos/${w.id}/${w.id}-720.mp4`);
 const wallThumb = w => 'data:image/webp;base64,' + w.t;
 const FONTS = ['', 'Segoe UI', 'Bahnschrift', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Candara', 'Georgia', 'Constantia', 'Consolas', 'Comic Sans MS', 'Segoe Print', 'Ink Free'];
-const calm = W.matchMedia('(prefers-reduced-motion: reduce)');
 const isHex = c => /^#[0-9a-f]{6}$/i.test(c || '');
 function ink(hex) {
   const v = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4));
   return .2126 * v[0] + .7152 * v[1] + .0722 * v[2] > .22 ? '#0d0e10' : '#ffffff';
+}
+// Цвет, который читается на панели: тёмный осветляем, на светлой — наоборот
+function readable(hex, light) {
+  let v = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const lum = () => { const l = v.map(c => c / 255).map(c => (c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)); return .2126 * l[0] + .7152 * l[1] + .0722 * l[2]; };
+  for (let i = 0; i < 20 && (light ? lum() > .17 : lum() < .26); i++) v = v.map(c => (light ? c * .92 : c + (255 - c) * .1));
+  return '#' + v.map(c => Math.round(c).toString(16).padStart(2, '0')).join('');
 }
 const mix = (a, b, p) => `color-mix(in srgb, ${a} ${p}%, ${b})`;
 const imp = o => Object.entries(o).map(([k, v]) => `${k}:${v} !important`).join(';');
@@ -30,7 +36,7 @@ function peerNow() {
 }
 
 const Look = {
-  sh: null, layer: null, key: '', url: '', path: '',
+  sh: null, layer: null, tint: '', key: '', url: '', path: '',
   start() {
     this.sh = sheet(D, '');
     this.apply();
@@ -39,7 +45,7 @@ const Look = {
     setInterval(() => { if (this.path !== location.href) { this.path = location.href; this.apply(); } else if (this.where() === 'chat') this.fit(); }, 400);
     D.addEventListener('visibilitychange', () => this.fx());
     W.addEventListener('resize', () => this.fit());
-    calm.addEventListener('change', () => this.fx());
+    still.addEventListener('change', () => this.fx());
   },
   bg() { const c = Cfg.v, own = c.chatBg[peerNow()]; return own && own.k ? own : c.bg; },
   // фон отдельной беседы — только в самой переписке
@@ -47,7 +53,7 @@ const Look = {
   apply() {
     this.sh.replaceSync(this.css());
     this.paint();
-    Panel.host && Panel.skin();
+    Panel.skin();
   },
   css() {
     const c = Cfg.v, t = THEMES.find(x => x.id === c.theme && x.c), wall = wallOf(c.bg), out = [];
@@ -88,13 +94,23 @@ const Look = {
       const b = `.ConvoMessage--${side}:not(.ConvoMessage--noBackground)`;
       out.push(`${b} .ConvoMessage__background { background: ${col} !important; } ${b} { --vkui--color_text_primary: ${ink(col)}; color: ${ink(col)} !important; }`);
     }
-    if (c.ava) out.push(`.MEAvatar__imgWrapper, .MEAvatar__imgWrapper img { border-radius: ${c.ava === 'square' ? '0' : '28%'} !important; }`);
+    if (c.ava) {
+      // круг у ВК задан трижды: маской, рамкой и самой картинкой
+      const q = c.ava === 'square' ? '0' : '28%';
+      out.push(`.MEAvatar, .MEAvatar__imgWrapper, .MEAvatar__imgWrapper::after, .BasicAvatar, .BasicAvatar *, .AvatarStoriesButton, .AvatarStoriesButton::after, .vks-av { border-radius: ${q} !important; }
+        .MEAvatar__imgWrapper { clip-path: none !important; } .MEAvatar__svg, .MEAvatar__storiesRing { visibility: hidden !important; }
+        .MEAvatar:has(> .MEAvatar__storiesRing--unseen) { outline: 2px solid var(--vkui--color_accent_azure, #3f8ae0); outline-offset: 2px; }
+        .MEAvatar__online { box-shadow: 0 0 0 2px var(--vkui--color_background_content); }`);
+    }
     if (c.width) {
       const w = c.width >= 100 ? '100vw' : `max(960px, ${c.width}vw)`;
       out.push(`body.body_im #page_layout, body.body_im #page_header { width: ${w} !important; max-width: 100% !important; box-sizing: border-box; }
         body.body_im #page_body { width: calc(min(${w}, 100vw) - 30px - 149px - 32px) !important; }`);
     }
-    if (!c.garland) out.push('.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"] { display: none !important; }');
+    const G = '.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]';
+    out.push(`${G} { transition: opacity .7s, transform .7s, display .7s allow-discrete; }`);
+    if (!c.garland) out.push(`:is(${G}) { display: none !important; opacity: 0 !important; transform: translateY(-24px); }`);
+    out.push('::view-transition-group(root) { animation-duration: .22s; }');
     if (on) {
       const a = c.solid, block = `var(--vks-block)`;
       out.push(`:root { --vks-base: ${t ? t.c[1] : '#19191a'}; } :root:has(body[scheme="vkcom_light"]), :root:has(body[scheme="bright_light"]) { --vks-base: ${t ? t.c[1] : '#ffffff'}; }
@@ -104,6 +120,8 @@ const Look = {
         #page_header_cont, #page_header { background-color: transparent !important; } #page_header_cont { background-color: var(--vks-block) !important; }
         body, .MEAppConfig, .VKCOMMessenger__integrationRoot { --vkui--color_background_content: ${block} !important; --vkui--color_background: transparent !important; --vkui--color_background_page: transparent !important; }
         .VKCOMMessenger__reforgedRoot { background: ${block} !important; }
+        #side_bar_inner, .side_bar_inner { background: ${block}; box-shadow: 0 0 0 6px ${block}; border-radius: 6px; margin-top: calc(var(--header-height, 48px) + 21px); padding-top: 2px; }
+        body .FCApp, body .FCApp .MEAppConfig, body .FCPanel, body .FCWindow { --vkui--color_background_content: var(--vks-base) !important; }
         .MEApp, .MEApp__aside, .ConvoList, .ConvoList__headerContent, .ConvoList__top, .ConvoList__item, .ConvoList__footer, .ConvoHeader { background-color: transparent !important; }`}
         ${chat ? `.VKCOMMessenger__reforgedRoot, .MEApp { background: transparent !important; } .MEApp__mainPanel { background: var(--vks-base) !important; }
         .ConvoMain { background-color: ${mix('var(--vks-base)', 'transparent', Math.max(0, a - 25))} !important; } .ConvoHeader { background-color: ${block} !important; }` : '.ConvoMain { background-color: transparent !important; }'}
@@ -117,9 +135,9 @@ const Look = {
   async paint() {
     const b = this.bg(), key = JSON.stringify(b);
     if (!D.body) { D.addEventListener('DOMContentLoaded', () => this.paint(), { once: true }); return; }
-    if (!b.k) { this.drop(); this.key = ''; return; }
+    if (!b.k) { this.drop(true); this.key = ''; this.tint = ''; return; }
     if (this.key !== key || !this.layer || !this.layer.isConnected) {
-      this.drop();
+      this.drop(true);
       this.key = key;
       const l = this.layer = h('div', { class: 'vks-bg', 'aria-hidden': 'true' }, h('div', { class: 'vks-bgi' }), h('div', { class: 'vks-dim' }));
       const box = l.firstChild;
@@ -137,11 +155,12 @@ const Look = {
           // на холст: так картинку не заденут ограничения страницы на источники
           const bm = await createImageBitmap(f).catch(() => null);
           if (this.key !== key || this.layer !== l) return;
-          if (bm) { const cv = h('canvas', { class: 'vks-pict' }); cv.width = bm.width; cv.height = bm.height; cv.getContext('2d').drawImage(bm, 0, 0); box.append(cv); }
+          if (bm) { const cv = h('canvas', { class: 'vks-pict' }); cv.width = bm.width; cv.height = bm.height; cv.getContext('2d').drawImage(bm, 0, 0); box.append(cv); this.tint = this.avg(bm); Panel.skin(); }
         }
       }
       if (this.layer !== l) return;
       D.body.prepend(l);
+      move(l, [{ opacity: 0 }, { opacity: 1 }], 500);
     }
     this.layer.style.setProperty('--dim', Cfg.v.dim / 100);
     this.layer.style.setProperty('--blur', Cfg.v.blur + 'px');
@@ -155,10 +174,38 @@ const Look = {
     v._still = still;
     return v;
   },
-  drop() {
-    if (this.layer) this.layer.remove();
+  avg(bm) { const g = h('canvas', { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data].slice(0, 3).map(x => x.toString(16).padStart(2, '0')).join(''); },
+  // Медленное видео само по себе дёргается: плавно переводим один кадр в другой на холсте
+  smooth(v) {
+    if (v._cv || !v.requestVideoFrameCallback) return;
+    const cv = v._cv = h('canvas'), g = cv.getContext('2d'), bufs = [h('canvas'), h('canvas')];
+    let n = 0, at = 0, gap = 100, drawn = 0;
+    const frame = now => {
+      if (!v.isConnected) return;
+      if (!cv.width) for (const x of [cv, ...bufs]) { const k = Math.min(1, 1280 / v.videoWidth) * (Cfg.v.blur > 6 ? .4 : 1); x.width = Math.round(v.videoWidth * k); x.height = Math.round(v.videoHeight * k); }
+      bufs.reverse();
+      bufs[1].getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
+      if (!n++) { bufs[0].getContext('2d').drawImage(v, 0, 0, cv.width, cv.height); v.after(cv); requestAnimationFrame(draw); }
+      else if (now - at < 2000) gap += (now - at - gap) * .3;
+      at = now;
+      v.requestVideoFrameCallback(frame);
+    };
+    const draw = now => {
+      if (!v.isConnected) return;
+      requestAnimationFrame(draw);
+      if (now - drawn < 30 || v.paused || !cv.width) return;
+      drawn = now;
+      g.globalAlpha = 1; g.drawImage(bufs[0], 0, 0);
+      g.globalAlpha = Math.max(0, Math.min(1, (now - at) / gap)); g.drawImage(bufs[1], 0, 0);
+    };
+    v.requestVideoFrameCallback(frame);
+  },
+  // soft — старый фон остаётся снизу, пока новый проявляется
+  drop(soft) {
+    const l = this.layer, url = this.url;
+    if (l) { const v = l.querySelector('video'); if (v) v.pause(); if (soft && !D.hidden) { move(l, [{ opacity: 1 }, { opacity: 0 }], 700).then(() => l.remove()); } else l.remove(); }
     this.layer = null;
-    if (this.url) URL.revokeObjectURL(this.url);
+    if (url) setTimeout(() => URL.revokeObjectURL(url), 1500);
     this.url = '';
   },
   fit() {
@@ -171,7 +218,11 @@ const Look = {
   },
   fx() {
     const v = this.layer && this.layer.querySelector('video');
-    if (v && !v._still) Cfg.v.motion && !calm.matches && !D.hidden ? v.play().catch(() => {}) : v.pause();
+    if (!v || v._still) return;
+    const s = Cfg.v.speed / 100;
+    if (s) v.playbackRate = v.defaultPlaybackRate = Math.max(.0625, s);
+    if (s && s < .7) this.smooth(v);
+    s && !still.matches && !D.hidden ? v.play().catch(() => {}) : v.pause();
   },
 };
 const BG_CSS = `

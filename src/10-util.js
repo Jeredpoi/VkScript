@@ -25,6 +25,12 @@ const ICONS = {
   x: 'M6 6l12 12M18 6L6 18',
   go: 'M9 6l6 6-6 6',
   tag: 'M4 4.5h7.5L20 13l-7 7-8.5-8.5zM8 8.5v.01',
+  eye: 'M4 4l16 16M10 5.5c6-1 9.500 4 11 6.500-.6 1.100-1.600 2.500-3 3.800M6.500 7.500C4.500 9 3.500 10.800 3 12c1.500 3 5 7.500 11.500 5.800',
+  nopen: 'M4 4l16 16M13.500 7L16.500 4 20 7.500l-3 3M10.500 10L5 15.500 4 20l4.500-1L14 13.500',
+  user: 'M12 12.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM5.500 19c1-3 3.500-4 6.500-4s5.500 1 6.500 4',
+  card: 'M4 4.500h16v15H4zM12 12a2.300 2.300 0 1 0 0-4.600 2.300 2.300 0 0 0 0 4.600zM8 16.500c.7-1.600 2.200-2.200 4-2.200s3.300.6 4 2.200',
+  check: 'M4 6.500l1.500 1.500L8.500 5M4 15.500l1.500 1.500 3-3M12 7h8M12 16h8',
+  read: 'M3 12.500l4 4L15.500 8M11 15.500l1 1L20.500 8',
   sort: 'M8 5v14M4.5 15.5L8 19l3.5-3.5M16 19V5M12.5 8.5L16 5l3.5 3.5',
 };
 function icon(name, size = 18) {
@@ -41,6 +47,8 @@ function sheet(root, css) {
   root.adoptedStyleSheets = [...root.adoptedStyleSheets, s];
   return s;
 }
+const still = W.matchMedia('(prefers-reduced-motion: reduce)');
+const move = (el, frames, ms = 180) => (el && el.animate && !still.matches ? el.animate(frames, { duration: ms, easing: 'cubic-bezier(.2,.7,.3,1)' }).finished.catch(() => {}) : Promise.resolve());
 const two = n => String(n).padStart(2, '0');
 const hm = t => { const d = new Date(t); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 const dm = t => { const d = new Date(t); return `${two(d.getDate())}.${two(d.getMonth() + 1)}`; };
@@ -85,9 +93,9 @@ function diff(a, b) {
 // ───── настройки ─────
 const Cfg = {
   def: {
-    theme: '', accent: '', bg: { k: '' }, chatBg: {}, bgWhere: 'page', dim: 35, blur: 0, solid: 82, motion: true,
+    theme: '', accent: '', bg: { k: '' }, chatBg: {}, bgWhere: 'page', dim: 35, blur: 0, solid: 82, speed: 25,
     font: '', size: 0, radius: -1, bubIn: '', bubOut: '', ava: '', width: 0, garland: true, css: '',
-    del: true, mine: false, edits: 'chip', keep: 30, noRead: false, noType: false, tags: {}, tagOf: {}, sort: '',
+    del: true, mine: false, edits: 'chip', keep: 30, noRead: false, noType: false, readOf: {}, typeOf: {}, fast: true, tags: {}, tagOf: {}, sort: '',
   },
   v: null, subs: [],
   load() {
@@ -98,6 +106,8 @@ const Cfg = {
     const was = { aurora: 4038, sunset: 4119, deep: 1965, lava: 27753, forest: 4037, berry: 4331, fog: 50956, gold: 27753, snow: 14468, stars: 1610 };
     const fix = b => (b.k === 'set' ? { k: 'wall', id: was[b.id] || 4038 } : b);
     if (v.bg.k === 'set' && v.solid === 72) v.solid = 82;
+    if (v.motion === false && s.speed == null) v.speed = 0;
+    delete v.motion;
     v.bg = fix(v.bg);
     for (const p in v.chatBg) v.chatBg[p] = fix(v.chatBg[p]);
     if (v.theme === 'sakura') v.theme = 'plum';

@@ -35,40 +35,93 @@ const Tags = {
   sync() {
     for (const el of D.querySelectorAll('.ConvoListItem[data-peer-id] .ConvoTitle')) this.put(el, num(el.closest('[data-peer-id]').dataset.peerId));
     const p = peerNow();
-    for (const el of D.querySelectorAll('.ConvoHeader__title')) this.put(el, p);
+    for (const el of D.querySelectorAll('.ConvoHeader__title')) { this.put(el, p); el.toggleAttribute('data-vks-ghost', !!p && Quiet.on(p)); }
+    for (const el of D.querySelectorAll('.ConvoListItem[data-peer-id]')) el.querySelector('.ConvoTitle')?.toggleAttribute('data-vks-ghost', Quiet.on(num(el.dataset.peerId)));
     for (const el of D.querySelectorAll(AUTHOR)) { const a = el.closest('article.ConvoHistory__messageBlock'), i = a && Chat.who(a); if (i && i.a) this.put(el, i.a); }
   },
   menu(e) {
     const t = e.target;
     if (!t || !t.closest) return;
-    const open = p => { e.preventDefault(); e.stopPropagation(); this.edit(p, e.clientX, e.clientY); };
     const row = t.closest('.vks-row');
-    if (row) return open(num(row.dataset.p));
-    if (t.closest('.ConvoHeader__info') && peerNow()) return open(peerNow());
+    const own = (p, who) => { e.preventDefault(); e.stopPropagation(); this.list(p, e.clientX, e.clientY, who); };
+    if (row) return own(num(row.dataset.p));
+    // в самом чате — шапка и пустое место; у сообщений, ссылок и поля ввода меню своё
+    if (peerNow() && (t.closest('.ConvoHeader__info') || t.closest('.ConvoMain__history') && !t.closest('article, a, button, .ConvoStack__content'))) return own(peerNow());
     if (t.closest(AUTHOR + ', .ConvoMessageWithoutBubble__avatar, .ConvoStack__author')) {
       const a = t.closest('article.ConvoHistory__messageBlock') || t.closest('.ConvoStack') && t.closest('.ConvoStack').querySelector('article.ConvoHistory__messageBlock');
       const i = a && Chat.who(a);
-      if (i && i.a) return open(i.a);
+      if (i && i.a) return own(i.p, i.a);
     }
     const it = t.closest('.ConvoListItem[data-peer-id]');
     if (it) this.join(num(it.dataset.peerId), e.clientX, e.clientY);
   },
-  // В меню чата ВК добавляем свой пункт
+  // Пункты: [значок, подпись, действие]. who — человек в беседе, если меню открыли на нём
+  acts(p, x, y, who = p) {
+    const quiet = (k, i, n) => [i, (Quiet[k](p) ? 'Выключить ' : 'Включить ') + n, () => Quiet.flip(k, p)];
+    return [
+      List.router() ? ['card', 'Открыть профиль чата', () => List.panel(p)] : null,
+      who < 2e9 ? ['user', 'Открыть профиль VK', () => List.profile(who)] : null,
+      null, ...(who === p ? [quiet('type', 'nopen', 'неписалку'), quiet('read', 'eye', 'нечиталку')] : []),
+      0,
+      ['tag', this.of(who) ? 'Изменить тег' : 'Поставить тег', () => setTimeout(() => this.edit(who, x, y), 0)],
+      who === p && List.can() ? ['check', 'Выбрать чаты', () => List.choose(p)] : null,
+    ];
+  },
+  // В меню чата ВК: профили и невидимка сверху, остальное снизу
   join(p, x, y) {
     const S = '.ActionsMenuAction', had = new Set(D.querySelectorAll(S));
     let n = 0;
     const look = () => {
       const last = [...D.querySelectorAll(S)].filter(b => !had.has(b)).pop();
       if (!last) { if (n++ < 40) requestAnimationFrame(look); return; }
-      if (last.parentNode.querySelector('.vks-mi')) return;
-      last.parentNode.append(h('button', { type: 'button', role: 'menuitem', class: 'ActionsMenuAction ActionsMenuAction--secondary ActionsMenuAction--size-regular vks-mi', onclick: () => setTimeout(() => this.edit(p, x, y), 0) },
-        h('i', { class: 'ActionsMenuAction__icon' }, icon('tag', 20)), h('span', { class: 'ActionsMenuAction__title' }, this.of(p) ? 'Изменить тег' : 'Поставить тег')));
+      const box = last.parentNode;
+      if (box.querySelector('.vks-mi')) return;
+      const line = () => h('div', { role: 'separator', class: 'ActionsMenuAction__separator vks-ms' });
+      const btn = ([i, t, f]) => h('button', { type: 'button', role: 'menuitem', class: 'ActionsMenuAction ActionsMenuAction--secondary ActionsMenuAction--size-regular vks-mi', onclick: f }, h('i', { class: 'ActionsMenuAction__icon' }, icon(i, 20)), h('span', { class: 'ActionsMenuAction__title' }, t));
+      const all = this.acts(p, x, y), cut = all.indexOf(0), up = all.slice(0, cut), mid = up.indexOf(null, 2);
+      box.prepend(...up.slice(0, mid).filter(Boolean).map(btn), line(), ...up.slice(mid).filter(Boolean).map(btn), line());
+      box.append(line(), ...all.slice(cut).filter(Boolean).map(btn));
+      this.inside(box);
     };
     requestAnimationFrame(look);
   },
+  // Рядом может стоять VK Next: одинаковые пункты оставляем его
+  same(box) {
+    const its = [...box.querySelectorAll('.ActionsMenuAction')], alien = its.filter(b => !b.classList.contains('vks-mi')).map(b => b.textContent).join('|');
+    for (const w of ['профиль чата', 'профиль VK', 'неписалку', 'нечиталку']) if (alien.includes(w)) for (const b of its) if (b.classList.contains('vks-mi') && b.textContent.includes(w)) b.remove();
+    for (const l of box.querySelectorAll('.vks-ms')) if (!l.previousElementSibling || l.previousElementSibling.matches('.ActionsMenuAction__separator')) l.remove();
+  },
+  // ВК посчитал место до наших пунктов и высоту закрепил: если меню вылезло за окно, поднимаем его
+  inside(box) {
+    const pop = box.closest('.MEPopper') || box;
+    let n = 0, up = 0;
+    const fit = () => {
+      if (!box.isConnected) return;
+      this.same(box);
+      const r = box.getBoundingClientRect(), over = r.top < 8 ? Math.floor(r.top - 8) : Math.ceil(Math.min(r.bottom - innerHeight + 8, r.top - 8));
+      if (over < 0 || r.bottom > innerHeight - 8 && over) { up += over; pop.style.setProperty('margin-top', -up + 'px', 'important'); }
+      if (n++ < 30) requestAnimationFrame(fit);
+    };
+    fit();
+  },
+  show(box, x, y) {
+    this.close();
+    Panel.root.append(this.box = box);
+    const r = box.getBoundingClientRect();
+    box.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
+    box.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
+    this.away = e => { if (!e.composedPath().includes(box)) this.close(); };
+    D.addEventListener('pointerdown', this.away, true);
+  },
+  // Своё меню: в нашем списке и в самом чате меню ВК нет
+  list(p, x, y, who) {
+    const it = this.acts(p, x, y, who).filter(Boolean);
+    if (!who && List.unread(p)) it.push(['read', 'Прочитать', () => List.act(p, 'mark_read')]);
+    this.show(h('div', { class: 'pop menu', role: 'menu' }, it.map(([i, t, f]) => h('button', { type: 'button', role: 'menuitem', onclick: () => { this.close(); f(); } }, icon(i, 20), t))), x, y);
+    this.box.firstChild.focus({ preventScroll: true });
+  },
   close() { if (this.box) { this.box.remove(); this.box = null; D.removeEventListener('pointerdown', this.away, true); } },
   edit(p, x, y) {
-    this.close();
     const cur = this.of(p), all = this.used().filter(n => !cur || n !== cur.n);
     let c = cur ? cur.c : TAG_COLORS[Object.keys(Cfg.v.tags).length % TAG_COLORS.length];
     const inp = h('input', { class: 'inp', maxlength: '24', placeholder: 'Тег', 'aria-label': 'Тег', value: cur ? cur.n : '' });
@@ -76,17 +129,12 @@ const Tags = {
     const dots = h('div', { class: 'dots' }, TAG_COLORS.map((k, i) => h('button', { type: 'button', class: 'dot', 'aria-label': 'Цвет ' + (i + 1), css: { background: k }, onclick: () => { pick(k); inp.focus(); } })), own);
     const pick = k => { c = k; own.value = k; own.classList.toggle('none', TAG_COLORS.includes(k)); inp.style.color = k; for (const b of dots.querySelectorAll('.dot')) b.setAttribute('aria-pressed', String(TAG_COLORS[[...dots.children].indexOf(b)] === k)); };
     const save = () => { const n = norm(inp.value); this.set(p, n, c); this.close(); };
-    this.box = h('form', { class: 'pop', 'aria-label': 'Тег', onsubmit: e => { e.preventDefault(); save(); } },
+    const box = h('form', { class: 'pop', 'aria-label': 'Тег', onsubmit: e => { e.preventDefault(); save(); } },
       h('b', {}, List.title(p)), inp, dots,
       all.length ? h('div', { class: 'words' }, all.map(n => h('button', { type: 'button', css: { color: Cfg.v.tags[n] }, onclick: () => { this.set(p, n, Cfg.v.tags[n]); this.close(); } }, n))) : null,
       h('div', { class: 'line' }, h('button', { class: 'btn main' }, 'Сохранить'), cur ? h('button', { type: 'button', class: 'btn', onclick: () => { this.set(p, ''); this.close(); } }, 'Убрать') : null));
-    Panel.root.append(this.box);
+    this.show(box, x, y);
     pick(c);
-    const r = this.box.getBoundingClientRect();
-    this.box.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
-    this.box.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
-    this.away = e => { if (!e.composedPath().includes(this.box)) this.close(); };
-    D.addEventListener('pointerdown', this.away, true);
     inp.focus(); inp.select();
   },
 };

@@ -164,6 +164,7 @@ const Chat = {
     // щелчки внутри не должны выделять сообщение ВК
     for (const e of ['click', 'mousedown', 'mouseup', 'contextmenu', 'dblclick']) next.addEventListener(e, x => x.stopPropagation());
     box ? box.replaceWith(next) : art.append(next);
+    if (gone && gone.some(m => Date.now() - m.d < 1500)) move(next, [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], 260);
   },
 };
 const CHAT_CSS = `
