@@ -1,5 +1,5 @@
 // ───── что приходит от ВК ─────
-// Только читаем копии ответов: своих запросов скрипт не шлёт и ответы не меняет
+// Читаем копии ответов: своих запросов скрипт не шлёт и ответы не меняет. Исключение — нечиталка и неписалка (Quiet)
 const F_OUT = 2, F_DEL = 128, F_ALL = 131072;
 
 function bestPhoto(sizes, min) {
@@ -73,9 +73,39 @@ function lpOps(list) {
   return ops;
 }
 
+// Нечиталка и неписалка: «прочитано» и «печатает» не уходят к ВК. Пункт «Прочитать» в меню чата работает как обычно
+const Quiet = {
+  bans(m, by) { return m === 'messages.setActivity' ? Cfg.v.noType : m === 'messages.markAsRead' ? Cfg.v.noRead && String(by) !== '1' : m === 'messages.markReactionsAsRead' && Cfg.v.noRead; },
+  // null — пропустить как есть, { stop } — не отправлять, { body } — отправить изменённое
+  cut(url, body) {
+    if (!Cfg.v.noRead && !Cfg.v.noType) return null;
+    const m = /\/method\/([\w.]+)/.exec(url);
+    if (!m) return null;
+    const json = typeof body === 'string' && body[0] === '{' ? JSON.parse(body) : null;
+    const form = json ? null : body instanceof FormData ? body : new URLSearchParams(typeof body === 'string' || body instanceof URLSearchParams ? body : '');
+    const q = new URL(url, location.href).searchParams, get = k => (json ? json[k] : form.get(k)) ?? q.get(k);
+    if (m[1] !== 'execute' && m[1] !== 'batch.call') return this.bans(m[1], get('mark_conversation_as_read')) ? { stop: true } : null;
+    // в связке с другими запросами подменяем лишний безобидным, чтобы не сбить порядок ответов
+    const key = m[1] === 'execute' ? 'code' : 'requests', was = get(key);
+    let now = was;
+    if (key === 'code') now = String(was || '').replace(/API\.(messages\.\w+)\((\{[^{}]*\})\)/g, (all, n, a) => (this.bans(n, (/"mark_conversation_as_read":"?(\d)/.exec(a) || [])[1]) ? 'API.utils.getServerTime({})' : all));
+    else if (was) {
+      const list = typeof was === 'string' ? JSON.parse(was) : was;
+      let hit = false;
+      const out = list.map(r => (this.bans(r.method, r.params && r.params.mark_conversation_as_read) ? (hit = true, { ...r, method: 'utils.getServerTime' }) : r));
+      if (hit) now = typeof was === 'string' ? JSON.stringify(out) : out;
+    }
+    if (now === was) return null;
+    if (json) return { body: JSON.stringify({ ...json, [key]: now }) };
+    const f = body instanceof FormData ? new FormData() : new URLSearchParams();
+    for (const [k, v] of form) f.append(k, k === key ? now : v);
+    return { body: typeof body === 'string' ? f.toString() : f };
+  },
+};
+
 const Net = {
   isLp: url => /[?&]mode=\d+/.test(url) && /[?&]version=\d+/.test(url),
-  isApi: url => /\/method\/(messages|execute|users|groups|account|channels)\b/.test(url),
+  isApi: url => /\/method\/(messages|execute|batch|users|groups|account|channels)\b/.test(url),
   want(url) { return this.isLp(url) || this.isApi(url); },
   onJson(url, j) {
     if (!j || typeof j !== 'object') return;
@@ -130,7 +160,13 @@ const Net = {
   hook() {
     const of = W.fetch;
     W.fetch = function (input, init) {
-      const pr = of.apply(this, arguments);
+      let args = arguments;
+      try {
+        const c = Quiet.cut(String(input && input.url || input), init && init.body);
+        if (c && c.stop) return Promise.resolve(new Response('{"response":1}', { status: 200, headers: { 'content-type': 'application/json' } }));
+        if (c) args = [input, { ...init, body: c.body }];
+      } catch (e) { console.warn('[VERDICT ВК]', e); }
+      const pr = of.apply(this, args);
       try {
         const url = String(input && input.url || input);
         if (Net.want(url)) pr.then(r => { if (r.ok) return r.clone().json().then(j => Net.onJson(url, j)); }).catch(() => {});

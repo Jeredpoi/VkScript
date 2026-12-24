@@ -11,7 +11,7 @@ const Panel = {
     this.root.append(this.btn, this.box, this.tst);
     D.body.append(this.host);
     // набор в полях панели не должен срабатывать горячими клавишами ВК
-    for (const e of ['keydown', 'keyup', 'keypress', 'paste']) this.root.addEventListener(e, x => { if (x.key === 'Escape' && e === 'keydown') this.toggle(false); x.stopPropagation(); });
+    for (const e of ['keydown', 'keyup', 'keypress', 'paste']) this.root.addEventListener(e, x => { if (x.key === 'Escape' && e === 'keydown') Tags.box ? Tags.close() : this.toggle(false); x.stopPropagation(); });
     D.addEventListener('keydown', e => { if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyV') { e.preventDefault(); this.toggle(); } }, true);
     let t = 0;
     Store.subs.push((_, del) => {
@@ -36,10 +36,10 @@ const Panel = {
     else this.btn.focus({ preventScroll: true });
   },
   render() {
-    const T = [['log', 'Журнал', 'trash'], ['look', 'Оформление', 'brush'], ['set', 'Настройки', 'gear']];
+    const T = [['log', 'Журнал'], ['look', 'Оформление'], ['set', 'Настройки']];
     this.body = h('div', { class: 'body' });
     this.box.replaceChildren(
-      h('header', {}, h('nav', { role: 'tablist' }, T.map(([k, n, i]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(this.tab === k), onclick: () => { this.tab = k; this.render(); } }, icon(i, 16), n))),
+      h('header', {}, h('nav', { role: 'tablist' }, T.map(([k, n]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(this.tab === k), onclick: () => { this.tab = k; this.render(); } }, n))),
         h('button', { type: 'button', class: 'ic', 'aria-label': 'Закрыть', onclick: () => this.toggle(false) }, icon('x'))),
       this.body);
     this[this.tab]();
@@ -53,8 +53,8 @@ const Panel = {
     let t = 0;
     this.listEl = h('div', { class: 'list' });
     this.body.append(h('div', { class: 'bar' },
-      this.seg([['d', 'Удалённые'], ['e', 'Изменённые']], this.kind, v => { this.kind = v; this.load(true); }),
-      p ? this.seg([[true, 'Этот чат'], [false, 'Все']], this.here, v => { this.here = v; this.load(true); }) : null,
+      h('div', { class: 'line' }, this.seg([['d', 'Удалённые'], ['e', 'Изменённые']], this.kind, v => { this.kind = v; this.load(true); }),
+      p ? this.seg([[true, 'Этот чат'], [false, 'Все чаты']], this.here, v => { this.here = v; this.load(true); }) : null),
       h('input', { type: 'search', class: 'inp', placeholder: 'Текст, автор или чат', 'aria-label': 'Поиск по журналу', value: this.q, oninput: e => { this.q = e.target.value; clearTimeout(t); t = setTimeout(() => this.load(true), 200); } })),
       this.listEl);
     this.load(true);
@@ -73,7 +73,7 @@ const Panel = {
       out.push(this.row(m, kind));
     }
     if (!rows.length) out.push(h('p', { class: 'empty' }, this.q ? 'Ничего не нашлось' : kind === 'd' ? 'Удалённых пока нет' : 'Изменённых пока нет'));
-    else if (rows.length >= this.want) out.push(h('button', { type: 'button', class: 'btn wide', onclick: () => this.load(false, true) }, 'Показать ещё'));
+    else if (rows.length >= this.want) out.push(h('button', { type: 'button', class: 'lnk wide', onclick: () => this.load(false, true) }, 'Показать ещё'));
     el.replaceChildren(...out);
     this.body.scrollTop = reset ? 0 : top;
   },
@@ -106,7 +106,11 @@ const Panel = {
   look() {
     const c = Cfg.v, peer = peerNow(), own = peer && c.chatBg[peer] || null;
     if (!peer) this.one = false;
-    const redo = () => { const s = this.body.scrollTop; this.body.replaceChildren(); this.look(); this.body.scrollTop = s; };
+    const redo = () => {
+      const top = this.body.scrollTop, all = [...this.body.querySelectorAll('button, input, select')], n = all.indexOf(this.root.activeElement);
+      this.body.replaceChildren(); this.look(); this.body.scrollTop = top;
+      if (n >= 0) { const el = this.body.querySelectorAll('button, input, select')[n]; if (el) el.focus({ preventScroll: true }); }
+    };
     const save = p => { Cfg.set(p); redo(); };
     const cur = this.one ? own || { k: '' } : c.bg;
     const setBg = b => {
@@ -114,7 +118,9 @@ const Panel = {
       if (this.one) { const m = { ...c.chatBg }; b.k ? (m[peer] = b) : delete m[peer]; save({ chatBg: m }); } else save({ bg: b });
       if (old && old !== b.f) Files.del(old).catch(() => {});
     };
-    const thumb = (on, label, body, click) => h('button', { type: 'button', class: 'th', 'aria-pressed': String(!!on), onclick: click }, body, h('span', {}, label));
+    const w = wallOf(cur);
+    if (!this.cat) this.cat = w ? w.c : 'city';
+    const flat = !!D.querySelector('.ConvoHistory__messageBlock--withoutBubbles');
     const file = h('input', { type: 'file', accept: 'image/*,video/mp4,video/webm', hidden: true, onchange: async () => {
       const f = file.files[0];
       if (!f) return;
@@ -122,32 +128,36 @@ const Panel = {
       try { await Files.put(id, await this.shrink(f)); setBg({ k: 'file', f: id, n: f.name }); } catch { this.toast('Не получилось сохранить файл'); }
     } });
     const url = h('input', { type: 'url', class: 'inp', placeholder: 'Ссылка на картинку или видео', 'aria-label': 'Ссылка на фон', value: cur.k === 'url' ? cur.u : '' });
+    const std = (THEMES.find(t => t.id === c.theme).c || [])[5] || '#529ef4', bw = wallOf(c.bg);
     this.body.append(
-      this.sec('Тема', h('div', { class: 'grid' }, THEMES.map(t => thumb(c.theme === t.id, t.n, h('i', { class: 'sw', css: t.c ? { background: `linear-gradient(135deg, ${t.c[0]} 0 34%, ${t.c[1]} 34% 58%, ${t.c[2]} 58% 76%, ${t.c[5]} 76%)` } : {} }, t.c ? null : icon('no')), () => save({ theme: t.id }))))),
-      this.sec('Акцент', this.color('Кнопки, ссылки, счётчики', 'accent', (THEMES.find(t => t.id === c.theme).c || [])[5] || '#529ef4')),
       this.sec('Фон',
-        peer ? this.seg([[false, 'Везде'], [true, 'Только этот чат']], !!this.one, v => { this.one = v; redo(); }) : null,
-        h('div', { class: 'grid' },
-          thumb(!cur.k, this.one ? 'Как везде' : 'Без фона', h('i', { class: 'sw' }, icon('no')), () => setBg({ k: '' })),
-          BGS.map(b => thumb(cur.k === 'set' && cur.id === b.id, b.n, h('i', { class: 'sw', css: { background: `radial-gradient(circle at 15% 10%, ${b.s[0]}, transparent 60%), radial-gradient(circle at 90% 30%, ${b.s[1]}, transparent 60%), radial-gradient(circle at 50% 110%, ${b.s[2]}, transparent 60%), ${b.b}` } }), () => setBg({ k: 'set', id: b.id }))),
-          thumb(cur.k === 'file', 'Свой файл', h('i', { class: 'sw' }, icon('up')), () => file.click())), file,
-        h('form', { class: 'line', onsubmit: e => { e.preventDefault(); const u = url.value.trim(); if (safeUrl(u)) setBg({ k: 'url', u }); else this.toast('Нужна ссылка, начинается с https://'); } }, url, h('button', { class: 'btn' }, 'Поставить')),
+        peer ? this.seg([[false, 'Везде'], [true, 'Только в этом чате']], !!this.one, v => { this.one = v; redo(); }) : null,
+        this.seg(WALL_CATS, this.cat, v => { this.cat = v; redo(); }),
+        h('div', { class: 'walls' }, WALLS.filter(x => x.c === this.cat).map(x => h('button', { type: 'button', title: x.n, 'aria-label': x.n, 'aria-pressed': String(w === x), onclick: () => setBg({ k: 'wall', id: x.id }) }, h('img', { src: wallThumb(x), alt: '', decoding: 'sync' })))),
+        h('div', { class: 'line acts' }, h('button', { type: 'button', class: 'lnk', onclick: () => file.click() }, cur.k === 'file' ? 'Другой файл' : 'Свой файл'),
+          h('button', { type: 'button', class: 'lnk', onclick: () => { this.link = !this.link; redo(); if (this.link) this.body.querySelector('input[type="url"]').focus(); } }, 'По ссылке'),
+          cur.k ? h('button', { type: 'button', class: 'lnk', onclick: () => setBg({ k: '' }) }, this.one ? 'Как везде' : 'Убрать фон') : null), file,
+        this.link || cur.k === 'url' ? h('form', { class: 'line', onsubmit: e => { e.preventDefault(); const u = url.value.trim(); if (safeUrl(u)) setBg({ k: 'url', u }); else this.toast('Нужна ссылка, начинается с https://'); } }, url, h('button', { class: 'btn' }, 'Поставить')) : null,
         c.bg.k || own ? [
           this.one ? null : this.pick('Где показывать', 'bgWhere', [['page', 'Весь ВК'], ['chat', 'Переписка']]),
-          this.range('Затемнение', 'dim', 0, 90, '%'), this.range('Размытие', 'blur', 0, 40, ' px'), this.range('Плотность блоков', 'solid', 0, 100, '%'), this.flag('Движение фона', 'motion')] : null),
-      this.sec('Сообщения',
-        this.range('Размер текста', 'size', 11, 22, ' px', 13), this.range('Скругление', 'radius', 0, 24, ' px', 14),
-        this.color('Чужие пузыри', 'bubIn', '#26282c'), this.color('Мои пузыри', 'bubOut', '#2b5278'),
-        this.pick('Аватарки', 'ava', [['', 'Круг'], ['soft', 'Мягкие'], ['square', 'Квадрат']])),
-      this.sec('Страница',
-        this.pick('Ширина мессенджера', 'width', [[0, 'Как в ВК'], [70, '70%'], [85, '85%'], [100, 'Вся']]),
-        h('label', { class: 'opt' }, h('span', {}, 'Шрифт'), h('select', { class: 'inp', onchange: e => Cfg.set({ font: e.target.value }) }, FONTS.map(f => h('option', { value: f, selected: c.font === f }, f || 'Как в ВК')))),
-        this.flag('Гирлянда', 'garland')),
+          this.range('Затемнение', 'dim', 0, 90, '%'), this.range('Размытие', 'blur', 0, 40, ' px'), this.range('Плотность блоков', 'solid', 0, 100, '%'), this.flag('Движение', 'motion')] : null),
+      this.sec('Тема',
+        h('div', { class: 'themes' }, THEMES.map(t => h('button', { type: 'button', 'aria-pressed': String(c.theme === t.id), onclick: () => save({ theme: t.id }) },
+          h('i', { css: t.c ? { background: t.c[1], '--a': t.c[2], '--b': t.c[5] } : { '--a': '#2f2f31', '--b': '#529ef4', background: '#1b1b1c' } }), t.n))),
+        this.color('Акцент', 'accent', bw ? bw.a : std)),
+      this.sec('Шрифт', h('div', { class: 'fonts' }, FONTS.map(f => h('button', { type: 'button', 'aria-pressed': String(c.font === f), css: f ? { fontFamily: `"${f}"` } : {}, onclick: () => save({ font: f }) }, f || 'Как в ВК'))),
+        this.range('Размер текста сообщений', 'size', 11, 22, ' px', 13)),
+      this.sec('Мессенджер',
+        this.pick('Ширина', 'width', [[0, 'Как в ВК'], [85, '85%'], [100, 'Вся']]),
+        this.pick('Аватарки', 'ava', [['', 'Круг'], ['soft', 'Мягкие'], ['square', 'Квадрат']]),
+        flat ? null : [this.range('Скругление пузырей', 'radius', 0, 24, ' px', 14), this.color('Чужие пузыри', 'bubIn', '#26282c'), this.color('Мои пузыри', 'bubOut', '#2b5278')],
+        D.querySelector('.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]') || !c.garland ? this.flag('Гирлянда', 'garland') : null),
       this.sec('Свой CSS', h('textarea', { class: 'inp code', rows: 4, spellcheck: false, 'aria-label': 'Свой CSS', onchange: e => Cfg.set({ css: e.target.value }) }, c.css)),
       this.sure('Сбросить оформление', () => {
-        const d = structuredClone(Cfg.def), { del, mine, edits, keep } = c;
+        const d = structuredClone(Cfg.def);
+        for (const k of ['del', 'mine', 'edits', 'keep', 'noRead', 'noType', 'tags', 'tagOf', 'sort']) d[k] = c[k];
         for (const b of [c.bg, ...Object.values(c.chatBg)]) if (b.f) Files.del(b.f).catch(() => {});
-        save({ ...d, del, mine, edits, keep });
+        save(d);
       }));
   },
   // Большие картинки ужимаем до размеров экрана
@@ -164,11 +174,12 @@ const Panel = {
   set() {
     const c = Cfg.v;
     this.body.append(
+      this.sec('Невидимка', this.flag('Не отмечать прочитанным', 'noRead'), this.flag('Не показывать, что я печатаю', 'noType')),
       this.sec('Удалённые', this.flag('Показывать в переписке', 'del'), this.flag('Показывать мои удалённые', 'mine')),
       this.sec('Изменённые', this.pick('В переписке', 'edits', [['chip', 'Кнопка'], ['open', 'Сразу'], ['off', 'Скрыть']])),
       this.sec('Хранение', this.pick('Обычные сообщения', 'keep', [[7, '7 дней'], [30, '30'], [90, '90'], [0, 'Всегда']]),
         this.sure('Очистить всю историю', async () => { await Store.wipe(); this.toast('История очищена'); })),
-      h('p', { class: 'empty' }, 'Версия __VERSION__'));
+      h('p', { class: 'ver' }, 'Версия __VERSION__'));
   },
 
   // ── детали
@@ -194,7 +205,7 @@ const Panel = {
   },
   sure(n, cb) {
     let on = 0;
-    const b = h('button', { type: 'button', class: 'btn wide', onclick: () => {
+    const b = h('button', { type: 'button', class: 'lnk wide', onclick: () => {
       if (on) { clearTimeout(on); on = 0; b.classList.remove('bad'); b.textContent = n; cb(); return; }
       b.textContent = 'Точно? Нажми ещё раз'; b.classList.add('bad');
       on = setTimeout(() => { on = 0; b.textContent = n; b.classList.remove('bad'); }, 3000);
@@ -207,39 +218,50 @@ const PANEL_CSS = `
   --ln: color-mix(in srgb, var(--tx) 12%, transparent); --fl: color-mix(in srgb, var(--tx) 8%, transparent); color: var(--tx); font: 13px/18px var(--vkui--font_family_base, system-ui, sans-serif); }
 * { box-sizing: border-box; } [hidden] { display: none !important; }
 button, input, select, textarea { font: inherit; color: inherit; }
-button { border: 0; background: none; padding: 0; cursor: pointer; }
-:focus-visible { outline: 2px solid var(--ac); outline-offset: 1px; } .box:focus { outline: none; }
-.fab { position: fixed; left: 16px; bottom: 16px; z-index: 2147483000; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: var(--tx2); background: var(--bg); box-shadow: 0 0 0 1px var(--ln), 0 4px 14px rgba(0,0,0,.3); }
-.fab:hover, .fab.on { color: var(--tx); }
-.cnt { position: absolute; right: -4px; top: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #e0555d; color: #fff; font: 600 11px/18px system-ui, sans-serif; text-align: center; }
-.box { position: fixed; left: 16px; bottom: 68px; z-index: 2147483000; width: min(430px, calc(100vw - 32px)); height: min(720px, calc(100vh - 84px)); display: flex; flex-direction: column; overflow: hidden; border-radius: 16px; background: var(--bg); box-shadow: 0 0 0 1px var(--ln), 0 18px 50px rgba(0,0,0,.45); animation: in .18s ease-out; }
-@keyframes in { from { opacity: 0; transform: translateY(10px); } } .calm .box { animation: none; }
-@media (prefers-reduced-motion: reduce) { .box { animation: none; } }
-header { display: flex; align-items: center; padding: 8px; border-bottom: 1px solid var(--ln); }
-nav { display: flex; gap: 2px; flex: 1; }
-nav button { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border-radius: 9px; color: var(--tx2); font-weight: 500; }
-nav button:hover { background: var(--fl); } nav button[aria-selected="true"] { color: var(--tx); background: var(--fl); }
-.ic { flex: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; color: var(--tx2); } .ic:hover { background: var(--fl); color: var(--tx); } .ic.sm { width: 26px; height: 26px; }
-.body { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 16px; scrollbar-width: thin; scrollbar-color: var(--ln) transparent; overscroll-behavior: contain; }
-.bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0 10px; background: var(--bg); } .bar .inp { flex: 1 0 100%; }
-.seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--fl); }
-.seg button { height: 28px; padding: 0 10px; border-radius: 7px; color: var(--tx2); white-space: nowrap; } .seg button:hover { color: var(--tx); } .seg button[aria-pressed="true"] { color: var(--tx); background: color-mix(in srgb, var(--tx) 14%, var(--bg)); }
-.inp { width: 100%; height: 34px; padding: 0 11px; border: 1px solid var(--ln); border-radius: 9px; background: var(--fl); outline: none; } .inp:focus { border-color: var(--ac); } .inp::placeholder { color: var(--tx2); }
-select.inp { width: auto; } option { color: #111; background: #fff; } textarea.inp { height: auto; padding: 9px 11px; resize: vertical; } .code { font: 12px/17px Consolas, monospace; }
-h3 { margin: 16px 0 8px; font-size: 13px; font-weight: 600; } .list h3:first-child { margin-top: 2px; }
-.row { display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid var(--ln); } h3 + .row { border-top: 0; }
+button { border: 0; background: none; padding: 0; cursor: pointer; text-align: left; }
+:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; } .box:focus { outline: none; }
+.fab { position: fixed; left: 8px; bottom: 8px; z-index: 2147483000; display: flex; align-items: center; gap: 4px; min-width: 32px; height: 32px; padding: 0 7px; border-radius: 6px; color: var(--tx2); }
+.fab:hover { color: var(--tx); background: var(--fl); } .fab.on { display: none; }
+.cnt { font-variant-numeric: tabular-nums; color: var(--tx); }
+.box { position: fixed; left: 0; top: 0; bottom: 0; z-index: 2147483000; width: min(400px, 100vw); display: flex; flex-direction: column; background: var(--bg); border-right: 1px solid var(--ln); }
+header { display: flex; align-items: center; padding: 0 12px 0 20px; height: 48px; flex: none; }
+nav { display: flex; gap: 20px; flex: 1; font-size: 15px; font-weight: 500; }
+nav button { height: 48px; color: var(--tx2); } nav button:hover, nav button[aria-selected="true"] { color: var(--tx); }
+.ic { flex: none; width: 32px; height: 32px; border-radius: 6px; display: grid; place-items: center; color: var(--tx2); } .ic:hover { background: var(--fl); color: var(--tx); } .ic.sm { width: 24px; height: 24px; }
+.body { flex: 1; min-height: 0; overflow: auto; padding: 0 20px 24px; scrollbar-width: thin; scrollbar-color: var(--ln) transparent; overscroll-behavior: contain; }
+.line { display: flex; align-items: center; gap: 8px; }
+.bar { position: sticky; top: 0; z-index: 2; padding-bottom: 8px; background: var(--bg); } .bar .line { justify-content: space-between; }
+.seg { display: flex; flex-wrap: wrap; gap: 0 16px; } .seg button { padding: 7px 0; color: var(--tx2); white-space: nowrap; } .seg button:hover, .seg button[aria-pressed="true"] { color: var(--tx); } .seg button[aria-pressed="true"] { box-shadow: inset 0 -2px 0 currentColor; }
+.inp { width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--fl); outline: none; } .inp:focus { box-shadow: 0 0 0 1px var(--ac); } .inp::placeholder { color: var(--tx2); }
+textarea.inp { display: block; height: auto; padding: 8px 10px; resize: vertical; } .code { font: 12px/17px Consolas, monospace; }
+h3 { margin: 0 0 8px; font-size: 15px; font-weight: 500; }
+.list h3 { margin: 18px 0 4px; font-size: 13px; font-weight: 400; color: var(--tx2); } .list h3:first-child { margin-top: 6px; }
+.row { display: flex; gap: 10px; padding: 8px 0; }
+.row .go { opacity: 0; } .row:hover .go, .go:focus-visible { opacity: 1; }
 .in { flex: 1; min-width: 0; overflow-wrap: anywhere; } .in b { font-weight: 500; }
-.ava { flex: none; width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: var(--fl); color: var(--tx2); font-weight: 600; }
+.ava { flex: none; width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: var(--fl); color: var(--tx2); }
 details { margin-top: 6px; } summary { cursor: pointer; color: var(--tx2); }
-.empty { margin: 34px 0; text-align: center; color: var(--tx2); }
-.sec { padding-bottom: 6px; } .sec > .seg { margin-bottom: 10px; }
-.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
-.th { display: flex; flex-direction: column; gap: 4px; align-items: center; font-size: 12px; color: var(--tx2); min-width: 0; } .th span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sw { display: grid; place-items: center; width: 100%; height: 50px; border-radius: 10px; background: var(--fl); box-shadow: inset 0 0 0 1px var(--ln); } .th:hover, .th[aria-pressed="true"] { color: var(--tx); } .th[aria-pressed="true"] .sw { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ac); }
-.opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; } .opt.col { flex-direction: column; align-items: stretch; gap: 2px; padding: 6px 0; } label.opt { cursor: pointer; }
-.line { display: flex; align-items: center; gap: 8px; } form.line { margin-bottom: 6px; } .opt.col .line { min-height: 26px; } output { margin-left: auto; color: var(--tx2); font-variant-numeric: tabular-nums; }
-input[type="range"] { width: 100%; accent-color: var(--ac); margin: 0; } input[type="color"] { width: 38px; height: 28px; padding: 0; border: 1px solid var(--ln); border-radius: 8px; background: none; cursor: pointer; }
-.sws { appearance: none; position: relative; flex: none; width: 38px; height: 22px; margin: 0; border-radius: 11px; background: color-mix(in srgb, var(--tx) 22%, transparent); cursor: pointer; transition: background .15s; } .sws::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; } .sws:checked { background: var(--ac); } .sws:checked::after { transform: translateX(16px); }
-.btn { flex: none; height: 34px; padding: 0 14px; border-radius: 9px; background: var(--fl); font-weight: 500; } .btn:hover { background: var(--ln); } .btn.wide { width: 100%; margin-top: 10px; } .btn.bad { background: #c93c45; color: #fff; }
-.toast { position: fixed; left: 50%; bottom: 28px; z-index: 2147483001; transform: translate(-50%, 12px); max-width: min(420px, 90vw); padding: 10px 16px; border-radius: 11px; background: var(--bg); box-shadow: 0 0 0 1px var(--ln), 0 8px 28px rgba(0,0,0,.4); opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; } .toast.on { opacity: 1; transform: translate(-50%, 0); }
+.empty { margin: 34px 0; text-align: center; color: var(--tx2); } .ver { margin: 24px 0 0; color: var(--tx2); }
+.sec { padding: 14px 0; } .sec > .seg { margin-bottom: 6px; }
+.walls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 6px 0; }
+.walls button { position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 4px; } .walls img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.walls button:hover img { filter: brightness(1.18); } .walls button[aria-pressed="true"]::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--tx); border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.5); }
+.acts { gap: 20px; } .lnk { padding: 7px 0; color: var(--vkui--color_text_link, var(--ac)); } .lnk:hover { text-decoration: underline; } .lnk.bad { color: #e5736b; }
+.themes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 8px; margin-bottom: 8px; }
+.themes button { color: var(--tx2); font-size: 12px; } .themes button:hover, .themes button[aria-pressed="true"] { color: var(--tx); }
+.themes i { position: relative; display: block; height: 44px; margin-bottom: 4px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--ln); } .themes button[aria-pressed="true"] i { box-shadow: 0 0 0 2px var(--tx); }
+.themes i::before, .themes i::after { content: ''; position: absolute; height: 8px; border-radius: 4px; } .themes i::before { left: 8px; top: 11px; width: 55%; background: var(--a); } .themes i::after { right: 8px; bottom: 11px; width: 36%; background: var(--b); }
+.fonts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 12px; font-size: 15px; } .fonts button { padding: 6px 0; color: var(--tx2); } .fonts button:hover { color: var(--tx); } .fonts button[aria-pressed="true"] { color: var(--vkui--color_text_link, var(--ac)); }
+.opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; } label.opt { cursor: pointer; } .opt.col { display: block; padding: 8px 0; }
+output { margin-left: auto; color: var(--tx2); font-variant-numeric: tabular-nums; }
+input[type="range"] { display: block; width: 100%; height: 20px; margin: 0; appearance: none; background: none; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: color-mix(in srgb, var(--tx) 25%, transparent); } input[type="range"]::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -6px; border-radius: 50%; background: var(--tx); }
+input[type="range"]::-moz-range-track { height: 2px; background: color-mix(in srgb, var(--tx) 25%, transparent); } input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--tx); }
+input[type="color"] { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: none; cursor: pointer; } input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; } input[type="color"]::-webkit-color-swatch { border: 0; } input[type="color"]::-moz-color-swatch { border: 0; }
+.sws { appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 10px; background: color-mix(in srgb, var(--tx) 25%, transparent); cursor: pointer; transition: background .15s; } .sws::after { content: ''; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; } .sws:checked { background: var(--ac); } .sws:checked::after { transform: translateX(14px); }
+.btn { flex: none; height: 34px; padding: 0 14px; border-radius: 6px; background: var(--fl); } .btn:hover { background: var(--ln); } .btn.main { background: var(--ac); color: var(--vkui--color_text_contrast_themed, #fff); }
+.pop { position: fixed; z-index: 2147483001; display: flex; flex-direction: column; gap: 10px; width: 264px; padding: 14px; border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 1px var(--ln), 0 6px 20px rgba(0,0,0,.35); } .pop b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dots { display: flex; justify-content: space-between; align-items: center; } .dot { width: 20px; height: 20px; border-radius: 50%; } .dot[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--tx); } .dots input { width: 20px; height: 20px; } .dots .none { border: 1px dashed var(--tx2); } .dots .none::-webkit-color-swatch { background: none !important; } .dots .none::-moz-color-swatch { background: none !important; }
+.words { display: flex; flex-wrap: wrap; gap: 4px 14px; } .words button:hover { text-decoration: underline; }
+.toast { position: fixed; left: 50%; bottom: 28px; z-index: 2147483001; transform: translateX(-50%); max-width: min(420px, 90vw); padding: 9px 14px; border-radius: 6px; background: var(--bg); box-shadow: 0 0 0 1px var(--ln); opacity: 0; pointer-events: none; transition: opacity .15s; } .toast.on { opacity: 1; }
 `;

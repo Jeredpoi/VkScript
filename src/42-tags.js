@@ -1,0 +1,92 @@
+// ───── теги ─────
+const TAG_COLORS = ['#e5736b', '#e09a4f', '#cdb54a', '#6fb57a', '#4fb0b0', '#6c9be0', '#a184dc', '#d67fae'];
+// Идём вверх по компонентам ВК, пока test не вернёт значение
+function climb(el, test, max = 40) {
+  for (const k in el) if (k.startsWith('__reactFiber$')) {
+    for (let f = el[k], n = 0; f && n < max; f = f.return, n++) { const v = f.memoizedProps && test(f.memoizedProps); if (v) return v; }
+    break;
+  }
+  return null;
+}
+const AUTHOR = '.ConvoMessageHeader__authorLink:not([class*="__forwarded"] *, [class*="__reply"] *)';
+const Tags = {
+  box: null,
+  // тег беседы или человека: { n, c }
+  of(p) { const n = Cfg.v.tagOf[p], c = n && Cfg.v.tags[n]; return c ? { n, c } : null; },
+  used() { const on = new Set(Object.values(Cfg.v.tagOf)); return Object.keys(Cfg.v.tags).filter(n => on.has(n)).sort((a, b) => a.localeCompare(b, 'ru')); },
+  set(p, n, c) {
+    const tags = { ...Cfg.v.tags }, tagOf = { ...Cfg.v.tagOf };
+    if (n) { tags[n] = c; tagOf[p] = n; } else delete tagOf[p];
+    const on = new Set(Object.values(tagOf));
+    for (const k in tags) if (!on.has(k)) delete tags[k];
+    Cfg.set({ tags, tagOf });
+  },
+  start() {
+    D.addEventListener('contextmenu', e => this.menu(e), true);
+    Cfg.subs.push(() => this.sync());
+  },
+  // Подпись рисует CSS из атрибута: узлы ВК не трогаем
+  put(el, p) {
+    const t = this.of(p);
+    if (!t) { if (el.dataset.vksTag) { delete el.dataset.vksTag; el.style.removeProperty('--vks-tc'); } return; }
+    if (el.dataset.vksTag !== t.n) el.dataset.vksTag = t.n;
+    if (el.style.getPropertyValue('--vks-tc') !== t.c) el.style.setProperty('--vks-tc', t.c);
+  },
+  sync() {
+    for (const el of D.querySelectorAll('.ConvoListItem[data-peer-id] .ConvoTitle')) this.put(el, num(el.closest('[data-peer-id]').dataset.peerId));
+    const p = peerNow();
+    for (const el of D.querySelectorAll('.ConvoHeader__title')) this.put(el, p);
+    for (const el of D.querySelectorAll(AUTHOR)) { const a = el.closest('article.ConvoHistory__messageBlock'), i = a && Chat.who(a); if (i && i.a) this.put(el, i.a); }
+  },
+  menu(e) {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const open = p => { e.preventDefault(); e.stopPropagation(); this.edit(p, e.clientX, e.clientY); };
+    const row = t.closest('.vks-row');
+    if (row) return open(num(row.dataset.p));
+    if (t.closest('.ConvoHeader__info') && peerNow()) return open(peerNow());
+    if (t.closest(AUTHOR + ', .ConvoMessageWithoutBubble__avatar, .ConvoStack__author')) {
+      const a = t.closest('article.ConvoHistory__messageBlock') || t.closest('.ConvoStack') && t.closest('.ConvoStack').querySelector('article.ConvoHistory__messageBlock');
+      const i = a && Chat.who(a);
+      if (i && i.a) return open(i.a);
+    }
+    const it = t.closest('.ConvoListItem[data-peer-id]');
+    if (it) this.join(num(it.dataset.peerId), e.clientX, e.clientY);
+  },
+  // В меню чата ВК добавляем свой пункт
+  join(p, x, y) {
+    const S = '.ActionsMenuAction', had = new Set(D.querySelectorAll(S));
+    let n = 0;
+    const look = () => {
+      const last = [...D.querySelectorAll(S)].filter(b => !had.has(b)).pop();
+      if (!last) { if (n++ < 40) requestAnimationFrame(look); return; }
+      if (last.parentNode.querySelector('.vks-mi')) return;
+      last.parentNode.append(h('button', { type: 'button', role: 'menuitem', class: 'ActionsMenuAction ActionsMenuAction--secondary ActionsMenuAction--size-regular vks-mi', onclick: () => setTimeout(() => this.edit(p, x, y), 0) },
+        h('i', { class: 'ActionsMenuAction__icon' }, icon('tag', 20)), h('span', { class: 'ActionsMenuAction__title' }, this.of(p) ? 'Изменить тег' : 'Поставить тег')));
+    };
+    requestAnimationFrame(look);
+  },
+  close() { if (this.box) { this.box.remove(); this.box = null; D.removeEventListener('pointerdown', this.away, true); } },
+  edit(p, x, y) {
+    this.close();
+    const cur = this.of(p), all = this.used().filter(n => !cur || n !== cur.n);
+    let c = cur ? cur.c : TAG_COLORS[Object.keys(Cfg.v.tags).length % TAG_COLORS.length];
+    const inp = h('input', { class: 'inp', maxlength: '24', placeholder: 'Тег', 'aria-label': 'Тег', value: cur ? cur.n : '' });
+    const own = h('input', { type: 'color', 'aria-label': 'Свой цвет', title: 'Свой цвет', oninput: () => pick(own.value) });
+    const dots = h('div', { class: 'dots' }, TAG_COLORS.map((k, i) => h('button', { type: 'button', class: 'dot', 'aria-label': 'Цвет ' + (i + 1), css: { background: k }, onclick: () => { pick(k); inp.focus(); } })), own);
+    const pick = k => { c = k; own.value = k; own.classList.toggle('none', TAG_COLORS.includes(k)); inp.style.color = k; for (const b of dots.querySelectorAll('.dot')) b.setAttribute('aria-pressed', String(TAG_COLORS[[...dots.children].indexOf(b)] === k)); };
+    const save = () => { const n = norm(inp.value); this.set(p, n, c); this.close(); };
+    this.box = h('form', { class: 'pop', 'aria-label': 'Тег', onsubmit: e => { e.preventDefault(); save(); } },
+      h('b', {}, List.title(p)), inp, dots,
+      all.length ? h('div', { class: 'words' }, all.map(n => h('button', { type: 'button', css: { color: Cfg.v.tags[n] }, onclick: () => { this.set(p, n, Cfg.v.tags[n]); this.close(); } }, n))) : null,
+      h('div', { class: 'line' }, h('button', { class: 'btn main' }, 'Сохранить'), cur ? h('button', { type: 'button', class: 'btn', onclick: () => { this.set(p, ''); this.close(); } }, 'Убрать') : null));
+    Panel.root.append(this.box);
+    pick(c);
+    const r = this.box.getBoundingClientRect();
+    this.box.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
+    this.box.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
+    this.away = e => { if (!e.composedPath().includes(this.box)) this.close(); };
+    D.addEventListener('pointerdown', this.away, true);
+    inp.focus(); inp.select();
+  },
+};

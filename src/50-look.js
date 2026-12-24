@@ -2,28 +2,20 @@
 // Тема: фон страницы, блоки, поля, текст, второй текст, акцент
 const THEMES = [
   { id: '', n: 'Как в ВК' },
-  { id: 'coal', n: 'Уголь', c: ['#0b0c0e', '#131518', '#1f2227', '#e8eaed', '#949aa3', '#c9ced6'] },
-  { id: 'night', n: 'Полночь', c: ['#0a0f1c', '#111a2e', '#1c2944', '#e6ecfa', '#8b9abb', '#6ea0ff'] },
-  { id: 'ember', n: 'Жар', c: ['#130b09', '#1e1210', '#301d18', '#f6e9e4', '#b39a91', '#ff6b3d'] },
-  { id: 'pine', n: 'Хвоя', c: ['#08120e', '#0f1d17', '#1b2f26', '#e4f1ea', '#8aa79a', '#4fc48a'] },
-  { id: 'plum', n: 'Слива', c: ['#120a17', '#1c1124', '#2d1d39', '#f1e8f6', '#a793b4', '#c77dff'] },
-  { id: 'sakura', n: 'Сакура', c: ['#170c11', '#23131b', '#371f2b', '#f9e9ef', '#b8979f', '#ff8fb1'] },
-  { id: 'sea', n: 'Глубина', c: ['#06131a', '#0c1e28', '#17323f', '#e0f1f6', '#84a5b1', '#35c2d6'] },
+  { id: 'black', n: 'Чёрная', c: ['#000000', '#0c0c0c', '#1c1c1c', '#e6e6e6', '#949494', '#cfcfcf'] },
+  { id: 'coal', n: 'Графит', c: ['#141414', '#1c1c1c', '#2a2a2a', '#e4e4e4', '#9b9b9b', '#8fa9c4'] },
+  { id: 'night', n: 'Синяя', c: ['#10141b', '#171c25', '#242b37', '#e2e6ec', '#949dab', '#7f9fd0'] },
+  { id: 'sea', n: 'Морская', c: ['#0f1719', '#152023', '#223035', '#e0e8ea', '#8fa0a4', '#6fb0b8'] },
+  { id: 'pine', n: 'Зелёная', c: ['#111613', '#18201b', '#26302a', '#e2e8e3', '#94a198', '#85b08f'] },
+  { id: 'ember', n: 'Тёплая', c: ['#181412', '#211c19', '#322a26', '#ebe4df', '#a89b92', '#cf9a72'] },
+  { id: 'plum', n: 'Сливовая', c: ['#161318', '#1f1b22', '#2e2833', '#e8e3ea', '#a097a6', '#b094c4'] },
 ];
-// Фон из пятен: основа и цвета пятен
-const BGS = [
-  { id: 'aurora', n: 'Сияние', b: '#07131a', s: ['#0f7a6c', '#2456a8', '#5b2a86'] },
-  { id: 'sunset', n: 'Закат', b: '#1a0f1c', s: ['#b8432f', '#d98b3a', '#5a2a6b'] },
-  { id: 'deep', n: 'Океан', b: '#04121f', s: ['#0a5c8a', '#0c8a94', '#123a78'] },
-  { id: 'lava', n: 'Лава', b: '#120705', s: ['#a3260f', '#d9591c', '#4a0f1a'] },
-  { id: 'forest', n: 'Лес', b: '#07110b', s: ['#1f6b3a', '#5c7a26', '#0e4a45'] },
-  { id: 'berry', n: 'Ягоды', b: '#140817', s: ['#8a1f5c', '#4b2a9a', '#b23a6a'] },
-  { id: 'fog', n: 'Туман', b: '#14171b', s: ['#3c4652', '#2a323c', '#556070'] },
-  { id: 'gold', n: 'Янтарь', b: '#15100a', s: ['#8a5a14', '#6b3a12', '#b8862b'] },
-  { id: 'snow', n: 'Снег', b: '#0b1420', s: ['#1d3a5c', '#27496b', '#16283f'], fx: 'snow' },
-  { id: 'stars', n: 'Звёзды', b: '#05060d', s: ['#1a1a4a', '#0d2340', '#2a1440'], fx: 'stars' },
-];
-const FONTS = ['', 'Segoe UI', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Georgia', 'Consolas', 'Comic Sans MS'];
+const WALL_CATS = [['city', 'Город'], ['sky', 'Небо'], ['cars', 'Машины'], ['calm', 'Спокойные']];
+const PHOTOS = 'https://cdn.jsdelivr.net/gh/Jeredpoi/VkScript@ee37229407d349e60a57e624cdc32a4f05933fb5/walls/';
+const wallOf = b => b.k === 'wall' && WALLS.find(w => w.id === b.id) || null;
+const wallSrc = w => (w.k === 'p' ? `${PHOTOS}${w.id}.mp4` : `https://assets.mixkit.co/videos/${w.id}/${w.id}-720.mp4`);
+const wallThumb = w => 'data:image/webp;base64,' + w.t;
+const FONTS = ['', 'Segoe UI', 'Bahnschrift', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Candara', 'Georgia', 'Constantia', 'Consolas', 'Comic Sans MS', 'Segoe Print', 'Ink Free'];
 const calm = W.matchMedia('(prefers-reduced-motion: reduce)');
 const isHex = c => /^#[0-9a-f]{6}$/i.test(c || '');
 function ink(hex) {
@@ -38,7 +30,7 @@ function peerNow() {
 }
 
 const Look = {
-  sh: null, layer: null, key: '', url: '', raf: 0, ro: null, path: '',
+  sh: null, layer: null, key: '', url: '', path: '',
   start() {
     this.sh = sheet(D, '');
     this.apply();
@@ -46,8 +38,8 @@ const Look = {
     // ВК меняет адрес без перезагрузки, а блок переписки появляется позже
     setInterval(() => { if (this.path !== location.href) { this.path = location.href; this.apply(); } else if (this.where() === 'chat') this.fit(); }, 400);
     D.addEventListener('visibilitychange', () => this.fx());
-    W.addEventListener('resize', () => { this.draw(); this.fit(); });
-    calm.addEventListener('change', () => { this.key = ''; this.apply(); });
+    W.addEventListener('resize', () => this.fit());
+    calm.addEventListener('change', () => this.fx());
   },
   bg() { const c = Cfg.v, own = c.chatBg[peerNow()]; return own && own.k ? own : c.bg; },
   // фон отдельной беседы — только в самой переписке
@@ -58,9 +50,9 @@ const Look = {
     Panel.host && Panel.skin();
   },
   css() {
-    const c = Cfg.v, t = THEMES.find(x => x.id === c.theme && x.c), out = [];
+    const c = Cfg.v, t = THEMES.find(x => x.id === c.theme && x.c), wall = wallOf(c.bg), out = [];
     const ROOT = 'html, body, [scheme], [class*="vkui--vk"], .MEConfig, .MEAppConfig, .FCAppConfig';
-    const acc = isHex(c.accent) ? c.accent : t ? t.c[5] : '', on = !!this.bg().k, chat = this.where() === 'chat';
+    const acc = isHex(c.accent) ? c.accent : wall ? wall.a : t ? t.c[5] : '', on = !!this.bg().k, chat = this.where() === 'chat';
     const V = {}, K = '--vkui--color_';
     if (t) {
       const [page, block, field, tx, tx2] = t.c;
@@ -115,14 +107,15 @@ const Look = {
         .MEApp, .MEApp__aside, .ConvoList, .ConvoList__headerContent, .ConvoList__top, .ConvoList__item, .ConvoList__footer, .ConvoHeader { background-color: transparent !important; }`}
         ${chat ? `.VKCOMMessenger__reforgedRoot, .MEApp { background: transparent !important; } .MEApp__mainPanel { background: var(--vks-base) !important; }
         .ConvoMain { background-color: ${mix('var(--vks-base)', 'transparent', Math.max(0, a - 25))} !important; } .ConvoHeader { background-color: ${block} !important; }` : '.ConvoMain { background-color: transparent !important; }'}
+        .MEAppConfig, .MEConfig { --vkui--color_text_tertiary: var(--vkui--color_text_secondary) !important; }
         .MEAppConfig { --convoHistoryBackgroundColor: ${mix('var(--vks-base)', 'transparent', 80)} !important; --composerBackgroundColor: ${mix('var(--vks-base)', 'transparent', Math.max(a, 80))} !important; }`);
     }
     if (c.css) out.push(c.css);
     return out.join('\n');
   },
-  floor() { const b = this.bg(), p = b.k === 'set' && BGS.find(x => x.id === b.id); return p ? p.b : '#0c0d10'; },
+  floor() { return '#101010'; },
   async paint() {
-    const b = this.bg(), key = JSON.stringify([b, Cfg.v.motion]);
+    const b = this.bg(), key = JSON.stringify(b);
     if (!D.body) { D.addEventListener('DOMContentLoaded', () => this.paint(), { once: true }); return; }
     if (!b.k) { this.drop(); this.key = ''; return; }
     if (this.key !== key || !this.layer || !this.layer.isConnected) {
@@ -130,12 +123,10 @@ const Look = {
       this.key = key;
       const l = this.layer = h('div', { class: 'vks-bg', 'aria-hidden': 'true' }, h('div', { class: 'vks-bgi' }), h('div', { class: 'vks-dim' }));
       const box = l.firstChild;
-      if (b.k === 'set') {
-        const p = BGS.find(x => x.id === b.id) || BGS[0];
-        box.style.background = p.b;
-        if (Cfg.v.motion) box.classList.add('vks-live');
-        p.s.forEach((c, i) => box.append(h('i', { class: 'vks-blob vks-b' + i, css: { background: `radial-gradient(closest-side, ${c}, transparent)` } })));
-        if (p.fx) { const cv = h('canvas'); cv._fx = p.fx; box.append(cv); }
+      const w = wallOf(b);
+      if (w) {
+        // пока видео грузится, под ним размытое превью
+        box.append(h('img', { class: 'vks-low', src: wallThumb(w), alt: '' }), this.video(wallSrc(w), w.k === 'p'));
       } else if (b.k === 'url' && safeUrl(b.u)) {
         box.append(/\.(mp4|webm)(\?|$)/i.test(b.u) ? this.video(b.u) : h('img', { src: b.u, alt: '', referrerpolicy: 'no-referrer', onerror: () => Panel.toast('Картинка по ссылке не открылась — загрузи её файлом') }));
       } else if (b.k === 'file') {
@@ -155,16 +146,18 @@ const Look = {
     this.layer.style.setProperty('--dim', Cfg.v.dim / 100);
     this.layer.style.setProperty('--blur', Cfg.v.blur + 'px');
     this.layer.style.setProperty('--out', -Cfg.v.blur * 2 + 'px');
-    this.fit(); this.draw(); this.fx();
+    this.fit(); this.fx();
   },
-  video(src) {
-    const v = h('video', { src, muted: true, loop: true, playsInline: true, autoplay: true, onerror: () => Panel.toast('Видео не открылось') });
+  // still — один кадр: крутить нечего
+  video(src, still) {
+    const v = h('video', { src, loop: !still, playsInline: true, preload: 'auto', onerror: () => { v.remove(); Panel.toast('Фон не загрузился'); } });
+    v.muted = true;
+    v._still = still;
     return v;
   },
   drop() {
     if (this.layer) this.layer.remove();
     this.layer = null;
-    cancelAnimationFrame(this.raf); this.raf = 0;
     if (this.url) URL.revokeObjectURL(this.url);
     this.url = '';
   },
@@ -176,34 +169,9 @@ const Look = {
     if (!r || !r.width) { l.style.display = 'none'; return; }
     Object.assign(l.style, { display: '', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
   },
-  // Снег и звёзды
   fx() {
-    cancelAnimationFrame(this.raf); this.raf = 0;
-    const move = Cfg.v.motion && !calm.matches && !D.hidden;
     const v = this.layer && this.layer.querySelector('video');
-    if (v) move ? v.play().catch(() => {}) : v.pause();
-    if (!move) return;
-    let last = 0;
-    const step = t => { this.raf = requestAnimationFrame(step); if (t - last < 33) return; last = t; if (!this.draw(t)) { cancelAnimationFrame(this.raf); this.raf = 0; } };
-    if (this.layer && [...this.layer.querySelectorAll('canvas')].some(c => c._fx)) this.raf = requestAnimationFrame(step);
-  },
-  draw(t = 0) {
-    const cv = this.layer && [...this.layer.querySelectorAll('canvas')].find(c => c._fx);
-    if (!cv) return false;
-    const w = cv.clientWidth, H = cv.clientHeight, g = cv.getContext('2d');
-    if (cv.width !== w || cv.height !== H) { cv.width = w; cv.height = H; }
-    const n = Math.min(220, Math.round(w * H / 9000));
-    if (!cv._p) cv._p = Array.from({ length: 220 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random(), f: Math.random() * 6.3 }));
-    g.clearRect(0, 0, w, H);
-    g.fillStyle = '#fff';
-    for (const p of cv._p.slice(0, n)) {
-      const snow = cv._fx === 'snow';
-      const y = snow ? (p.y + t / 1000 * (.012 + p.r * .03)) % 1 : p.y;
-      const x = snow ? p.x + Math.sin(t / 2400 + p.f) * .008 : p.x;
-      g.globalAlpha = snow ? .25 + p.r * .5 : .25 + (Math.sin(t / (900 + p.r * 1800) + p.f) + 1) * .33;
-      g.beginPath(); g.arc(x * w, y * H, snow ? 1 + p.r * 2.4 : .5 + p.r * 1.1, 0, 7); g.fill();
-    }
-    return true;
+    if (v && !v._still) Cfg.v.motion && !calm.matches && !D.hidden ? v.play().catch(() => {}) : v.pause();
   },
 };
 const BG_CSS = `
@@ -211,11 +179,5 @@ const BG_CSS = `
 .vks-bgi { position: absolute; inset: var(--out, 0px); filter: blur(var(--blur, 0px)); }
 .vks-dim { position: absolute; inset: 0; background: rgba(0,0,0,var(--dim, 0)); }
 .vks-bgi > img, .vks-bgi > video, .vks-bgi > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.vks-blob { position: absolute; width: 90vmax; height: 90vmax; opacity: .8; }
-.vks-b0 { left: -30vmax; top: -40vmax; } .vks-b1 { right: -30vmax; top: -10vmax; } .vks-b2 { left: 5vmax; bottom: -55vmax; }
-@media (prefers-reduced-motion: no-preference) {
-  .vks-live .vks-blob { animation: vks-drift 46s ease-in-out infinite alternate; will-change: transform; }
-  .vks-live .vks-b1 { animation-duration: 61s; animation-direction: alternate-reverse; } .vks-live .vks-b2 { animation-duration: 53s; }
-}
-@keyframes vks-drift { from { transform: translate(-6vmax, -4vmax) scale(.95); } to { transform: translate(14vmax, 12vmax) scale(1.2); } }
+.vks-bgi > .vks-low { inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); filter: blur(24px); }
 `;

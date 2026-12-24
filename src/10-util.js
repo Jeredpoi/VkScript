@@ -22,12 +22,10 @@ function add(el, kids) {
 const ICONS = {
   trash: 'M4 7h16M9 7V4.5h6V7M6 7l1 13h10l1-13M10 11v5.5M14 11v5.5',
   pen: 'M4 20l1-4.5L16.5 4 20 7.5 8.5 19 4 20zM14 6.5l3.5 3.5',
-  brush: 'M14 4l6 6-8 7-5-5 7-8zM7 12c-3 1-3 4-4 8 4-1 7-1 9-3',
-  gear: 'M12 15.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8',
   x: 'M6 6l12 12M18 6L6 18',
   go: 'M9 6l6 6-6 6',
-  up: 'M12 16V5M7.5 9L12 4.5 16.5 9M5 19.5h14',
-  no: 'M12 21a9 9 0 100-18 9 9 0 000 18zM5.7 5.7l12.6 12.6',
+  tag: 'M4 4.5h7.5L20 13l-7 7-8.5-8.5zM8 8.5v.01',
+  sort: 'M8 5v14M4.5 15.5L8 19l3.5-3.5M16 19V5M12.5 8.5L16 5l3.5 3.5',
 };
 function icon(name, size = 18) {
   const s = D.createElementNS(SVGNS, 'svg'), p = D.createElementNS(SVGNS, 'path');
@@ -87,15 +85,22 @@ function diff(a, b) {
 // ───── настройки ─────
 const Cfg = {
   def: {
-    theme: '', accent: '', bg: { k: '' }, chatBg: {}, bgWhere: 'page', dim: 35, blur: 0, solid: 72, motion: true,
+    theme: '', accent: '', bg: { k: '' }, chatBg: {}, bgWhere: 'page', dim: 35, blur: 0, solid: 82, motion: true,
     font: '', size: 0, radius: -1, bubIn: '', bubOut: '', ava: '', width: 0, garland: true, css: '',
-    del: true, mine: false, edits: 'chip', keep: 30,
+    del: true, mine: false, edits: 'chip', keep: 30, noRead: false, noType: false, tags: {}, tagOf: {}, sort: '',
   },
   v: null, subs: [],
   load() {
     let s = {};
     try { s = JSON.parse(localStorage.getItem('vks.cfg') || '{}') || {}; } catch {}
-    this.v = { ...structuredClone(this.def), ...s };
+    const v = this.v = { ...structuredClone(this.def), ...s };
+    // 0.1: рисованные фоны и часть тем убраны — ставим близкие
+    const was = { aurora: 4038, sunset: 4119, deep: 1965, lava: 27753, forest: 4037, berry: 4331, fog: 50956, gold: 27753, snow: 14468, stars: 1610 };
+    const fix = b => (b.k === 'set' ? { k: 'wall', id: was[b.id] || 4038 } : b);
+    if (v.bg.k === 'set' && v.solid === 72) v.solid = 82;
+    v.bg = fix(v.bg);
+    for (const p in v.chatBg) v.chatBg[p] = fix(v.chatBg[p]);
+    if (v.theme === 'sakura') v.theme = 'plum';
   },
   set(patch) {
     Object.assign(this.v, patch);
