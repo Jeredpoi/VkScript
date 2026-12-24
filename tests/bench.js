@@ -167,6 +167,16 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     // звонок
     await p.evaluate(() => calls.callPeer(201, 'profile', false)); await p.click('.pop >> text=Отмена'); await p.waitForTimeout(200); ok(tag + ': звонок без согласия не идёт', !(await p.evaluate(() => window.called)));
     await p.evaluate(() => calls.callPeer(201, 'profile', true)); await p.click('.pop >> text=Позвонить с видео'); q = await p.evaluate(() => window.called); ok(tag + ': звонок после согласия', q && q.length === 1 && q[0].join() === '201,profile,true', q); await p.waitForTimeout(200);
+    // админы, начало чата, снег, размытие, голосовые
+    await p.evaluate(P => { const c = vkState.convos.get(P); c.ownerId = 201; c.members = { adminIds: new Set([202]) }; }, P); await p.keyboard.press('Alt+KeyV'); await p.click('nav >> text=Вид');
+    await p.click('.opt:has-text("Снег")'); await p.click('.opt:has-text("Размыть")'); await p.waitForTimeout(1100);
+    q = await p.evaluate(() => [!!document.querySelector('.vks-snow'), getComputedStyle(document.querySelector('.ConvoTitle')).filter, [...new Set([...document.querySelectorAll('[data-vks-adm]')].map(e => e.textContent))].sort().join()]);
+    ok(tag + ': снег, размытие', q[0] && q[1] === 'blur(7px)', q); ok(tag + ': звезда у создателя и админа', q[2].split(',').length === 2, q[2]); await p.screenshot({ path: `${OUT}/${tag}-15.png` });
+    await p.click('.opt:has-text("Снег")'); await p.click('.opt:has-text("Размыть")'); await p.waitForTimeout(1000); ok(tag + ': снег убран', !(await p.$('.vks-snow')));
+    await p.click('nav >> text=Настройки'); await p.click('.opt:has-text("голосовые")'); const n0 = sent.length;
+    await p.evaluate(() => fetch('https://api.vk.com/method/messages.markAsPlayed', { method: 'POST', body: new URLSearchParams({ peer_id: 201, cmid: 1 }) })); ok(tag + ': прослушивание не отправлено', !sent.slice(n0).some(x => x[0] === 'messages.markAsPlayed'), sent.slice(n0));
+    await p.click('.opt:has-text("голосовые")'); await p.keyboard.press('Alt+KeyV');
+    await p.click('.ConvoListItem[data-peer-id="203"]', { button: 'right' }); await p.click('.vks-mi:has-text("В начало чата")'); q = await p.evaluate(() => routes.at(-1)); ok(tag + ': в начало чата', q.peerId === 203 && q.cmid === 1, q);
     // места хватает — меню остаётся у курсора
     q = await p.$eval('.ConvoListItem[data-peer-id="201"]', e => { const r = e.getBoundingClientRect(); return [r.left + 80, r.top + 20]; });
     await p.setViewportSize({ width: 1500, height: 950 }); await p.mouse.click(...q, { button: 'right' }); await p.waitForSelector('.vks-mi'); await p.waitForTimeout(700);

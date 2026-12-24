@@ -5,6 +5,7 @@ Look.start();
 Chat.start();
 Tags.start();
 Call.start();
+Snow.start();
 List.start();
 (function who(n) {
   const id = num(W.vk && W.vk.id);

@@ -110,6 +110,10 @@ const Look = {
     const G = '.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]';
     out.push(`${G} { transition: opacity .7s, transform .7s, display .7s allow-discrete; }`);
     if (!c.garland) out.push(`:is(${G}) { display: none !important; opacity: 0 !important; transform: translateY(-24px); }`);
+    out.push(`.FCPanel { transition: opacity .3s, translate .3s; }${c.fc ? '' : ' .FCPanel { opacity: 0 !important; translate: 0 40px; pointer-events: none !important; }'}`);
+    const V2 = '.MEAvatar, .ConvoTitle, .ConvoMessageHeader__authorLink, .ConvoStack__author, .vks-av, .vks-nm, .vks-top b, .vks-quote b';
+    if (c.veil) out.push(`:is(${V2}) { filter: blur(7px); transition: filter .2s; } :is(${V2}):hover, :is(.ConvoListItem, .vks-row, .ConvoHeader__info):hover :is(${V2}) { filter: none; }`);
+    if (c.stk < 100) out.push(`.AttachSticker, .AttachGraffiti { zoom: ${Math.max(30, c.stk) / 100}; }`);
     out.push('::view-transition-group(root) { animation-duration: .22s; }');
     if (on) {
       const a = c.solid, block = `var(--vks-block)`;
@@ -228,6 +232,7 @@ const Look = {
 const BG_CSS = `
 .vks-bg { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: -1; overflow: hidden; pointer-events: none; }
 .vks-bgi { position: absolute; inset: var(--out, 0px); filter: blur(var(--blur, 0px)); }
+.vks-snow { position: fixed; inset: 0; z-index: 2147482000; pointer-events: none; }
 .vks-dim { position: absolute; inset: 0; background: rgba(0,0,0,var(--dim, 0)); }
 .vks-bgi > img, .vks-bgi > video, .vks-bgi > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .vks-bgi > .vks-low { inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); filter: blur(24px); }

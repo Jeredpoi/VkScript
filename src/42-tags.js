@@ -37,7 +37,7 @@ const Tags = {
     const p = peerNow();
     for (const el of D.querySelectorAll('.ConvoHeader__title')) { this.put(el, p); el.toggleAttribute('data-vks-ghost', !!p && Quiet.on(p)); }
     for (const el of D.querySelectorAll('.ConvoListItem[data-peer-id]')) el.querySelector('.ConvoTitle')?.toggleAttribute('data-vks-ghost', Quiet.on(num(el.dataset.peerId)));
-    for (const el of D.querySelectorAll(AUTHOR)) { const a = el.closest('article.ConvoHistory__messageBlock'), i = a && Chat.who(a); if (i && i.a) this.put(el, i.a); }
+    for (const el of D.querySelectorAll(AUTHOR)) { const a = el.closest('article.ConvoHistory__messageBlock'), i = a && Chat.who(a); if (i && i.a) { this.put(el, i.a); el.toggleAttribute('data-vks-adm', Cfg.v.adm && List.admin(i.p, i.a)); } }
   },
   menu(e) {
     const t = e.target;
@@ -64,6 +64,7 @@ const Tags = {
       null, ...(who === p ? [quiet('type', 'nopen', 'неписалку'), quiet('read', 'eye', 'нечиталку')] : []),
       0,
       ['tag', this.of(who) ? 'Изменить тег' : 'Поставить тег', () => setTimeout(() => this.edit(who, x, y), 0)],
+      who === p && List.router() ? ['up', 'В начало чата', () => List.open(p, 1)] : null,
       who === p && List.can() ? ['check', 'Выбрать чаты', () => List.choose(p)] : null,
     ];
   },

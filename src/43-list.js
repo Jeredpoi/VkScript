@@ -46,6 +46,12 @@ const List = {
     for (const [id, x] of s.peers) { const n = x && (x.title || x.name || `${x.firstName || ''} ${x.lastName || ''}`.trim()); if (n) out.push({ id: num(id), n, ph: this.photo(num(id)) }); }
     Store.addNames(out);
   },
+  // Создатель и админы беседы, если ВК уже загрузил её участников
+  admin(p, a) {
+    if (p < 2e9) return false;
+    const s = this.state(), c = s && s.convos.get(p), m = c && c.members;
+    return !!c && (num(c.ownerId) === a || !!(m && m.adminIds instanceof Set && m.adminIds.has(a)));
+  },
   can() { const s = this.state(); return !!s && typeof this.st.dispatch === 'function'; },
   unread(p) { const s = this.can() && this.state(), c = s && s.convos.get(p); return !!c && (num(c.unreadCount) > 0 || !!(num(c.peerFlags) & 1 << 20)); },
   // Действие с чатом выполняет сам ВК, тем же путём, что и пункт его меню
@@ -196,6 +202,8 @@ const LIST_CSS = `
 [data-vks-tag]::after { max-width: 96px; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
 [data-vks-ghost]::before { content: ''; display: inline-block; flex: none; width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; background: var(--vkui--color_icon_secondary);
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M3 3l14 14M8 5c6-1 9 3 10 5-.5 1-1.300 2.200-2.500 3.200M5 6.500C3.500 7.600 2.500 9 2 10c1 2 4 6 9 5'/%3E%3C/svg%3E") center / contain no-repeat; }
+[data-vks-adm]::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 4px; vertical-align: -1px; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 1.500l2.600 5.500 6 .8-4.400 4.200 1.100 6L10 15.100 4.700 18l1.100-6L1.400 7.800l6-.8z'/%3E%3C/svg%3E") center / contain no-repeat; }
 .vks-mi .ActionsMenuAction__icon { color: var(--vkui--color_icon_secondary); }
 .ConvoList[data-vks-own] { position: relative; }
 .ConvoList[data-vks-own] .ConvoList__items { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }

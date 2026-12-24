@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.5
+// @version      0.6
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -46,6 +46,7 @@ const ICONS = {
   nopen: 'M4 4l16 16M13.500 7L16.500 4 20 7.500l-3 3M10.500 10L5 15.500 4 20l4.500-1L14 13.500',
   user: 'M12 12.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM5.500 19c1-3 3.500-4 6.500-4s5.500 1 6.500 4',
   card: 'M4 4.500h16v15H4zM12 12a2.300 2.300 0 1 0 0-4.600 2.300 2.300 0 0 0 0 4.600zM8 16.500c.7-1.600 2.200-2.200 4-2.200s3.300.6 4 2.200',
+  up: 'M5 4.500h14M12 20V9M7.500 13L12 8.500l4.500 4.500',
   tpl: 'M5 5h14v11h-7l-4 3.500V16H5zM8.500 9h7M8.500 12h4.500',
   kind: 'M4 6h16M7 12h10M10 18h4',
   check: 'M4 6.500l1.500 1.500L8.500 5M4 15.500l1.500 1.500 3-3M12 7h8M12 16h8',
@@ -115,7 +116,7 @@ const Cfg = {
     theme: '', accent: '', bg: { k: '' }, chatBg: {}, bgWhere: 'page', dim: 35, blur: 0, solid: 82, speed: 25,
     font: '', size: 0, radius: -1, bubIn: '', bubOut: '', ava: '', width: 0, garland: true, css: '',
     del: true, mine: false, edits: 'chip', keep: 30, noRead: false, noType: false, readOf: {}, typeOf: {}, fast: true, tags: {}, tagOf: {}, sort: '',
-    tpl: [], tplOn: true, askCall: true,
+    tpl: [], tplOn: true, askCall: true, noPlayed: false, adm: true, snow: false, fc: true, veil: false, stk: 100,
   },
   v: null, subs: [],
   load() {
@@ -454,10 +455,10 @@ const Quiet = {
     if (v === Cfg.v[k === 'read' ? 'noRead' : 'noType']) delete m[p]; else m[p] = v;
     Cfg.set({ [k + 'Of']: m });
   },
-  bans(m, p, by) { return m === 'messages.setActivity' ? this.type(p) : m === 'messages.markAsRead' ? this.read(p) && String(by) !== '1' : m === 'messages.markReactionsAsRead' && this.read(p); },
+  bans(m, p, by) { return m === 'messages.markAsPlayed' ? Cfg.v.noPlayed : m === 'messages.setActivity' ? this.type(p) : m === 'messages.markAsRead' ? this.read(p) && String(by) !== '1' : m === 'messages.markReactionsAsRead' && this.read(p); },
   // null — пропустить как есть, { stop } — не отправлять, { body } — отправить изменённое
   cut(url, body) {
-    if (!Cfg.v.noRead && !Cfg.v.noType && !Object.keys(Cfg.v.readOf).length && !Object.keys(Cfg.v.typeOf).length) return null;
+    if (!Cfg.v.noRead && !Cfg.v.noType && !Cfg.v.noPlayed && !Object.keys(Cfg.v.readOf).length && !Object.keys(Cfg.v.typeOf).length) return null;
     const m = /\/method\/([\w.]+)/.exec(url);
     if (!m) return null;
     const json = typeof body === 'string' && body[0] === '{' ? JSON.parse(body) : null;
@@ -814,7 +815,7 @@ const Tags = {
     const p = peerNow();
     for (const el of D.querySelectorAll('.ConvoHeader__title')) { this.put(el, p); el.toggleAttribute('data-vks-ghost', !!p && Quiet.on(p)); }
     for (const el of D.querySelectorAll('.ConvoListItem[data-peer-id]')) el.querySelector('.ConvoTitle')?.toggleAttribute('data-vks-ghost', Quiet.on(num(el.dataset.peerId)));
-    for (const el of D.querySelectorAll(AUTHOR)) { const a = el.closest('article.ConvoHistory__messageBlock'), i = a && Chat.who(a); if (i && i.a) this.put(el, i.a); }
+    for (const el of D.querySelectorAll(AUTHOR)) { const a = el.closest('article.ConvoHistory__messageBlock'), i = a && Chat.who(a); if (i && i.a) { this.put(el, i.a); el.toggleAttribute('data-vks-adm', Cfg.v.adm && List.admin(i.p, i.a)); } }
   },
   menu(e) {
     const t = e.target;
@@ -841,6 +842,7 @@ const Tags = {
       null, ...(who === p ? [quiet('type', 'nopen', 'неписалку'), quiet('read', 'eye', 'нечиталку')] : []),
       0,
       ['tag', this.of(who) ? 'Изменить тег' : 'Поставить тег', () => setTimeout(() => this.edit(who, x, y), 0)],
+      who === p && List.router() ? ['up', 'В начало чата', () => List.open(p, 1)] : null,
       who === p && List.can() ? ['check', 'Выбрать чаты', () => List.choose(p)] : null,
     ];
   },
@@ -970,6 +972,12 @@ const List = {
     const out = [];
     for (const [id, x] of s.peers) { const n = x && (x.title || x.name || `${x.firstName || ''} ${x.lastName || ''}`.trim()); if (n) out.push({ id: num(id), n, ph: this.photo(num(id)) }); }
     Store.addNames(out);
+  },
+  // Создатель и админы беседы, если ВК уже загрузил её участников
+  admin(p, a) {
+    if (p < 2e9) return false;
+    const s = this.state(), c = s && s.convos.get(p), m = c && c.members;
+    return !!c && (num(c.ownerId) === a || !!(m && m.adminIds instanceof Set && m.adminIds.has(a)));
   },
   can() { const s = this.state(); return !!s && typeof this.st.dispatch === 'function'; },
   unread(p) { const s = this.can() && this.state(), c = s && s.convos.get(p); return !!c && (num(c.unreadCount) > 0 || !!(num(c.peerFlags) & 1 << 20)); },
@@ -1121,6 +1129,8 @@ const LIST_CSS = `
 [data-vks-tag]::after { max-width: 96px; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
 [data-vks-ghost]::before { content: ''; display: inline-block; flex: none; width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; background: var(--vkui--color_icon_secondary);
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M3 3l14 14M8 5c6-1 9 3 10 5-.5 1-1.300 2.200-2.500 3.200M5 6.500C3.500 7.600 2.500 9 2 10c1 2 4 6 9 5'/%3E%3C/svg%3E") center / contain no-repeat; }
+[data-vks-adm]::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 4px; vertical-align: -1px; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 1.500l2.600 5.500 6 .8-4.400 4.200 1.100 6L10 15.100 4.700 18l1.100-6L1.400 7.800l6-.8z'/%3E%3C/svg%3E") center / contain no-repeat; }
 .vks-mi .ActionsMenuAction__icon { color: var(--vkui--color_icon_secondary); }
 .ConvoList[data-vks-own] { position: relative; }
 .ConvoList[data-vks-own] .ConvoList__items { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
@@ -1247,6 +1257,40 @@ const WALLS = [
   { c: 'cars', n: 'Мотоцикл', k: 'v', id: 4136, a: '#e8944c', t: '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' },
 ];
 
+// ───── снег ─────
+const Snow = {
+  cv: null, raf: 0,
+  start() { Cfg.subs.push(() => this.sync()); still.addEventListener('change', () => this.sync()); this.sync(); },
+  sync() {
+    const on = Cfg.v.snow && !still.matches;
+    if (on === !!this.cv) return;
+    if (!on) { const c = this.cv; this.cv = null; move(c, [{ opacity: 1 }, { opacity: 0 }], 700).then(() => { c.remove(); }); return; }
+    if (!D.body) { D.addEventListener('DOMContentLoaded', () => this.sync(), { once: true }); return; }
+    const c = this.cv = h('canvas', { class: 'vks-snow', 'aria-hidden': 'true' }), g = c.getContext('2d');
+    let w = 0, y = 0, last = 0, fl = [];
+    const size = () => { w = c.width = innerWidth; y = c.height = innerHeight; };
+    size(); D.body.append(c);
+    fl = Array.from({ length: Math.min(90, Math.round(w / 18)) }, () => ({ x: Math.random() * w, y: Math.random() * y, r: 1 + Math.random() * 2, a: Math.random() * 6.28 }));
+    // 30 кадров в секунду хватает; скрытая вкладка кадров не просит
+    const step = t => {
+      if (!c.isConnected) return;
+      requestAnimationFrame(step);
+      if (t - last < 32) return;
+      const d = Math.min(.1, (t - last) / 1000); last = t;
+      if (w !== innerWidth || y !== innerHeight) size();
+      g.clearRect(0, 0, w, y); g.fillStyle = 'rgba(255,255,255,.75)'; g.beginPath();
+      for (const f of fl) {
+        f.a += d * .6; f.y += d * (12 + f.r * 11); f.x += Math.sin(f.a) * d * 10;
+        if (f.y > y + 4) { f.y = -4; f.x = Math.random() * w; }
+        g.moveTo(f.x + f.r, f.y); g.arc(f.x, f.y, f.r, 0, 6.29);
+      }
+      g.fill();
+    };
+    requestAnimationFrame(step);
+    move(c, [{ opacity: 0 }, { opacity: 1 }], 900);
+  },
+};
+
 // ───── оформление ─────
 // Тема: фон страницы, блоки, поля, текст, второй текст, акцент
 const THEMES = [
@@ -1359,6 +1403,10 @@ const Look = {
     const G = '.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]';
     out.push(`${G} { transition: opacity .7s, transform .7s, display .7s allow-discrete; }`);
     if (!c.garland) out.push(`:is(${G}) { display: none !important; opacity: 0 !important; transform: translateY(-24px); }`);
+    out.push(`.FCPanel { transition: opacity .3s, translate .3s; }${c.fc ? '' : ' .FCPanel { opacity: 0 !important; translate: 0 40px; pointer-events: none !important; }'}`);
+    const V2 = '.MEAvatar, .ConvoTitle, .ConvoMessageHeader__authorLink, .ConvoStack__author, .vks-av, .vks-nm, .vks-top b, .vks-quote b';
+    if (c.veil) out.push(`:is(${V2}) { filter: blur(7px); transition: filter .2s; } :is(${V2}):hover, :is(.ConvoListItem, .vks-row, .ConvoHeader__info):hover :is(${V2}) { filter: none; }`);
+    if (c.stk < 100) out.push(`.AttachSticker, .AttachGraffiti { zoom: ${Math.max(30, c.stk) / 100}; }`);
     out.push('::view-transition-group(root) { animation-duration: .22s; }');
     if (on) {
       const a = c.solid, block = `var(--vks-block)`;
@@ -1477,6 +1525,7 @@ const Look = {
 const BG_CSS = `
 .vks-bg { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: -1; overflow: hidden; pointer-events: none; }
 .vks-bgi { position: absolute; inset: var(--out, 0px); filter: blur(var(--blur, 0px)); }
+.vks-snow { position: fixed; inset: 0; z-index: 2147482000; pointer-events: none; }
 .vks-dim { position: absolute; inset: 0; background: rgba(0,0,0,var(--dim, 0)); }
 .vks-bgi > img, .vks-bgi > video, .vks-bgi > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .vks-bgi > .vks-low { inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); filter: blur(24px); }
@@ -1670,10 +1719,13 @@ const Panel = {
       this.pick('Аватарки', 'ava', [['', 'Круг'], ['soft', 'Мягкие'], ['square', 'Квадрат']]),
       this.pick('Ширина', 'width', [[0, 'Как в ВК'], [85, '85%'], [100, 'Вся']]),
       D.querySelector('.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]') || !c.garland ? this.flag('Гирлянда', 'garland') : null,
+      this.flag('Снег', 'snow'),
+      this.range('Стикеры', 'stk', 30, 100, '%'),
+      this.flag('Быстрые чаты в углу', 'fc'), this.flag('Размыть имена и фото', 'veil'), this.flag('Звезда у админов бесед', 'adm'),
       this.fold('Свой CSS', 'css', () => h('textarea', { class: 'inp code', rows: 4, spellcheck: false, 'aria-label': 'Свой CSS', onchange: e => Cfg.set({ css: e.target.value }) }, c.css)),
       this.sure('Сбросить фон и вид', () => {
         const d = structuredClone(Cfg.def);
-        for (const k of ['del', 'mine', 'edits', 'keep', 'noRead', 'noType', 'readOf', 'typeOf', 'fast', 'tpl', 'tplOn', 'askCall', 'tags', 'tagOf', 'sort']) d[k] = c[k];
+        for (const k of ['del', 'mine', 'edits', 'keep', 'noRead', 'noType', 'readOf', 'typeOf', 'fast', 'tpl', 'tplOn', 'askCall', 'noPlayed', 'tags', 'tagOf', 'sort']) d[k] = c[k];
         for (const b of [c.bg, ...Object.values(c.chatBg)]) if (b.f) Files.del(b.f).catch(() => {});
         this.save(d);
       })].filter(Boolean));
@@ -1691,13 +1743,13 @@ const Panel = {
   // ── настройки
   set() {
     this.body.append(
-      this.flag('Нечиталка во всех чатах', 'noRead'), this.flag('Неписалка во всех чатах', 'noType'), h('hr'),
+      this.flag('Нечиталка во всех чатах', 'noRead'), this.flag('Неписалка во всех чатах', 'noType'), this.flag('Слушать голосовые незаметно', 'noPlayed'), h('hr'),
       this.flag('Удалённые в переписке', 'del'), this.flag('И мои удалённые', 'mine'),
       this.pick('Правки', 'edits', [['chip', 'Кнопкой'], ['open', 'Сразу'], ['off', 'Скрыть']]), h('hr'),
       this.flag('Быстрое открытие чатов', 'fast'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
       this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }),
-      h('p', { class: 'ver' }, 'Версия 0.5'));
+      h('p', { class: 'ver' }, 'Версия 0.6'));
   },
 
   // ── детали
@@ -1807,6 +1859,7 @@ Look.start();
 Chat.start();
 Tags.start();
 Call.start();
+Snow.start();
 List.start();
 (function who(n) {
   const id = num(W.vk && W.vk.id);
