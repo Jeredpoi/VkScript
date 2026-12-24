@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.2
+// @version      0.3
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -1203,7 +1203,7 @@ const Panel = {
     else this.btn.focus({ preventScroll: true });
   },
   render() {
-    const T = [['log', 'Журнал'], ['look', 'Оформление'], ['set', 'Настройки']];
+    const T = [['log', 'Журнал'], ['wall', 'Фон'], ['look', 'Вид'], ['set', 'Настройки']];
     this.body = h('div', { class: 'body' });
     this.box.replaceChildren(
       h('header', {}, h('nav', { role: 'tablist' }, T.map(([k, n]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(this.tab === k), onclick: () => { this.tab = k; this.render(); } }, n))),
@@ -1221,7 +1221,7 @@ const Panel = {
     this.listEl = h('div', { class: 'list' });
     this.body.append(h('div', { class: 'bar' },
       h('div', { class: 'line' }, this.seg([['d', 'Удалённые'], ['e', 'Изменённые']], this.kind, v => { this.kind = v; this.load(true); }),
-      p ? this.seg([[true, 'Этот чат'], [false, 'Все чаты']], this.here, v => { this.here = v; this.load(true); }) : null),
+      p ? this.seg([[true, 'Этот чат'], [false, 'Все']], this.here, v => { this.here = v; this.load(true); }) : null),
       h('input', { type: 'search', class: 'inp', placeholder: 'Текст, автор или чат', 'aria-label': 'Поиск по журналу', value: this.q, oninput: e => { this.q = e.target.value; clearTimeout(t); t = setTimeout(() => this.load(true), 200); } })),
       this.listEl);
     this.load(true);
@@ -1269,25 +1269,27 @@ const Panel = {
     location.href = (location.host === 'web.vk.me' ? '' : '/im') + `/convo/${m.p}${c ? '?cmid=' + c : ''}`;
   },
 
-  // ── оформление
-  look() {
+  // Перерисовать вкладку на месте: прокрутка и фокус остаются
+  redo() {
+    const S = 'button, input, select', top = this.body.scrollTop, n = [...this.body.querySelectorAll(S)].indexOf(this.root.activeElement);
+    this.body.replaceChildren(); this[this.tab](); this.body.scrollTop = top;
+    const el = n >= 0 && this.body.querySelectorAll(S)[n];
+    if (el) el.focus({ preventScroll: true });
+  },
+  save(p) { Cfg.set(p); this.redo(); },
+
+  // ── фон
+  wall() {
     const c = Cfg.v, peer = peerNow(), own = peer && c.chatBg[peer] || null;
     if (!peer) this.one = false;
-    const redo = () => {
-      const top = this.body.scrollTop, all = [...this.body.querySelectorAll('button, input, select')], n = all.indexOf(this.root.activeElement);
-      this.body.replaceChildren(); this.look(); this.body.scrollTop = top;
-      if (n >= 0) { const el = this.body.querySelectorAll('button, input, select')[n]; if (el) el.focus({ preventScroll: true }); }
-    };
-    const save = p => { Cfg.set(p); redo(); };
     const cur = this.one ? own || { k: '' } : c.bg;
     const setBg = b => {
       const old = cur.f;
-      if (this.one) { const m = { ...c.chatBg }; b.k ? (m[peer] = b) : delete m[peer]; save({ chatBg: m }); } else save({ bg: b });
+      if (this.one) { const m = { ...c.chatBg }; b.k ? (m[peer] = b) : delete m[peer]; this.save({ chatBg: m }); } else this.save({ bg: b });
       if (old && old !== b.f) Files.del(old).catch(() => {});
     };
     const w = wallOf(cur);
     if (!this.cat) this.cat = w ? w.c : 'city';
-    const flat = !!D.querySelector('.ConvoHistory__messageBlock--withoutBubbles');
     const file = h('input', { type: 'file', accept: 'image/*,video/mp4,video/webm', hidden: true, onchange: async () => {
       const f = file.files[0];
       if (!f) return;
@@ -1295,37 +1297,40 @@ const Panel = {
       try { await Files.put(id, await this.shrink(f)); setBg({ k: 'file', f: id, n: f.name }); } catch { this.toast('Не получилось сохранить файл'); }
     } });
     const url = h('input', { type: 'url', class: 'inp', placeholder: 'Ссылка на картинку или видео', 'aria-label': 'Ссылка на фон', value: cur.k === 'url' ? cur.u : '' });
-    const std = (THEMES.find(t => t.id === c.theme).c || [])[5] || '#529ef4', bw = wallOf(c.bg);
-    this.body.append(
-      this.sec('Фон',
-        peer ? this.seg([[false, 'Везде'], [true, 'Только в этом чате']], !!this.one, v => { this.one = v; redo(); }) : null,
-        this.seg(WALL_CATS, this.cat, v => { this.cat = v; redo(); }),
-        h('div', { class: 'walls' }, WALLS.filter(x => x.c === this.cat).map(x => h('button', { type: 'button', title: x.n, 'aria-label': x.n, 'aria-pressed': String(w === x), onclick: () => setBg({ k: 'wall', id: x.id }) }, h('img', { src: wallThumb(x), alt: '', decoding: 'sync' })))),
-        h('div', { class: 'line acts' }, h('button', { type: 'button', class: 'lnk', onclick: () => file.click() }, cur.k === 'file' ? 'Другой файл' : 'Свой файл'),
-          h('button', { type: 'button', class: 'lnk', onclick: () => { this.link = !this.link; redo(); if (this.link) this.body.querySelector('input[type="url"]').focus(); } }, 'По ссылке'),
-          cur.k ? h('button', { type: 'button', class: 'lnk', onclick: () => setBg({ k: '' }) }, this.one ? 'Как везде' : 'Убрать фон') : null), file,
-        this.link || cur.k === 'url' ? h('form', { class: 'line', onsubmit: e => { e.preventDefault(); const u = url.value.trim(); if (safeUrl(u)) setBg({ k: 'url', u }); else this.toast('Нужна ссылка, начинается с https://'); } }, url, h('button', { class: 'btn' }, 'Поставить')) : null,
-        c.bg.k || own ? [
-          this.one ? null : this.pick('Где показывать', 'bgWhere', [['page', 'Весь ВК'], ['chat', 'Переписка']]),
-          this.range('Затемнение', 'dim', 0, 90, '%'), this.range('Размытие', 'blur', 0, 40, ' px'), this.range('Плотность блоков', 'solid', 0, 100, '%'), this.flag('Движение', 'motion')] : null),
-      this.sec('Тема',
-        h('div', { class: 'themes' }, THEMES.map(t => h('button', { type: 'button', 'aria-pressed': String(c.theme === t.id), onclick: () => save({ theme: t.id }) },
-          h('i', { css: t.c ? { background: t.c[1], '--a': t.c[2], '--b': t.c[5] } : { '--a': '#2f2f31', '--b': '#529ef4', background: '#1b1b1c' } }), t.n))),
-        this.color('Акцент', 'accent', bw ? bw.a : std)),
-      this.sec('Шрифт', h('div', { class: 'fonts' }, FONTS.map(f => h('button', { type: 'button', 'aria-pressed': String(c.font === f), css: f ? { fontFamily: `"${f}"` } : {}, onclick: () => save({ font: f }) }, f || 'Как в ВК'))),
-        this.range('Размер текста сообщений', 'size', 11, 22, ' px', 13)),
-      this.sec('Мессенджер',
-        this.pick('Ширина', 'width', [[0, 'Как в ВК'], [85, '85%'], [100, 'Вся']]),
-        this.pick('Аватарки', 'ava', [['', 'Круг'], ['soft', 'Мягкие'], ['square', 'Квадрат']]),
-        flat ? null : [this.range('Скругление пузырей', 'radius', 0, 24, ' px', 14), this.color('Чужие пузыри', 'bubIn', '#26282c'), this.color('Мои пузыри', 'bubOut', '#2b5278')],
-        D.querySelector('.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]') || !c.garland ? this.flag('Гирлянда', 'garland') : null),
-      this.sec('Свой CSS', h('textarea', { class: 'inp code', rows: 4, spellcheck: false, 'aria-label': 'Свой CSS', onchange: e => Cfg.set({ css: e.target.value }) }, c.css)),
-      this.sure('Сбросить оформление', () => {
+    this.body.append(...[
+      h('div', { class: 'line two' }, this.seg(WALL_CATS, this.cat, v => { this.cat = v; this.redo(); })),
+      h('div', { class: 'walls' }, WALLS.filter(x => x.c === this.cat).map(x => h('button', { type: 'button', title: x.n, 'aria-label': x.n, 'aria-pressed': String(w === x), onclick: () => setBg({ k: 'wall', id: x.id }) }, h('img', { src: wallThumb(x), alt: '', decoding: 'sync' })))),
+      h('div', { class: 'line acts' }, h('button', { type: 'button', class: 'lnk', onclick: () => file.click() }, cur.k === 'file' ? 'Другой файл' : 'Свой файл'),
+        h('button', { type: 'button', class: 'lnk', onclick: () => { this.link = !this.link; this.redo(); if (this.link) this.body.querySelector('input[type="url"]').focus(); } }, 'По ссылке'),
+        cur.k ? h('button', { type: 'button', class: 'lnk', onclick: () => setBg({ k: '' }) }, this.one ? 'Как везде' : 'Убрать') : null, file),
+      this.link || cur.k === 'url' ? h('form', { class: 'line', onsubmit: e => { e.preventDefault(); const u = url.value.trim(); if (safeUrl(u)) setBg({ k: 'url', u }); else this.toast('Нужна ссылка, начинается с https://'); } }, url, h('button', { class: 'btn' }, 'Поставить')) : null,
+      peer ? h('div', { class: 'opt' }, h('span', {}, 'Для чего'), this.seg([[false, 'Все чаты'], [true, 'Этот чат']], !!this.one, v => { this.one = v; this.redo(); })) : null,
+      ...(c.bg.k || own ? [
+        this.one ? null : this.pick('Где', 'bgWhere', [['page', 'Весь ВК'], ['chat', 'Переписка']]),
+        this.range('Затемнение', 'dim', 0, 90, '%'), this.range('Размытие', 'blur', 0, 40, ' px'), this.range('Плотность', 'solid', 0, 100, '%'), this.flag('Движение', 'motion')] : [])].filter(Boolean));
+  },
+
+  // ── вид
+  look() {
+    const c = Cfg.v, bw = wallOf(c.bg), std = bw ? bw.a : (THEMES.find(t => t.id === c.theme).c || [])[5] || '#529ef4';
+    const flat = !!D.querySelector('.ConvoHistory__messageBlock--withoutBubbles');
+    this.body.append(...[
+      h('div', { class: 'themes' }, THEMES.map(t => h('button', { type: 'button', 'aria-pressed': String(c.theme === t.id), onclick: () => this.save({ theme: t.id }) },
+        h('i', { css: t.c ? { background: t.c[1], '--a': t.c[2], '--b': t.c[5] } : { '--a': '#2f2f31', '--b': '#529ef4', background: '#1b1b1c' } }), t.n))),
+      this.color('Акцент', 'accent', std),
+      h('label', { class: 'opt' }, h('span', {}, 'Шрифт'), h('select', { class: 'inp', css: c.font ? { fontFamily: `"${c.font}"` } : {}, onchange: e => this.save({ font: e.target.value }) }, FONTS.map(f => h('option', { value: f, selected: c.font === f, css: f ? { fontFamily: `"${f}"` } : {} }, f || 'Как в ВК')))),
+      this.range('Текст', 'size', 11, 22, ' px', 13),
+      ...(flat ? [] : [this.range('Скругление', 'radius', 0, 24, ' px', 14), this.color('Чужие пузыри', 'bubIn', '#26282c'), this.color('Мои пузыри', 'bubOut', '#2b5278')]),
+      this.pick('Аватарки', 'ava', [['', 'Круг'], ['soft', 'Мягкие'], ['square', 'Квадрат']]),
+      this.pick('Ширина', 'width', [[0, 'Как в ВК'], [85, '85%'], [100, 'Вся']]),
+      D.querySelector('.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]') || !c.garland ? this.flag('Гирлянда', 'garland') : null,
+      this.fold('Свой CSS', 'css', () => h('textarea', { class: 'inp code', rows: 4, spellcheck: false, 'aria-label': 'Свой CSS', onchange: e => Cfg.set({ css: e.target.value }) }, c.css)),
+      this.sure('Сбросить фон и вид', () => {
         const d = structuredClone(Cfg.def);
         for (const k of ['del', 'mine', 'edits', 'keep', 'noRead', 'noType', 'tags', 'tagOf', 'sort']) d[k] = c[k];
         for (const b of [c.bg, ...Object.values(c.chatBg)]) if (b.f) Files.del(b.f).catch(() => {});
-        save(d);
-      }));
+        this.save(d);
+      })].filter(Boolean));
   },
   // Большие картинки ужимаем до размеров экрана
   async shrink(f) {
@@ -1339,18 +1344,20 @@ const Panel = {
 
   // ── настройки
   set() {
-    const c = Cfg.v;
     this.body.append(
-      this.sec('Невидимка', this.flag('Не отмечать прочитанным', 'noRead'), this.flag('Не показывать, что я печатаю', 'noType')),
-      this.sec('Удалённые', this.flag('Показывать в переписке', 'del'), this.flag('Показывать мои удалённые', 'mine')),
-      this.sec('Изменённые', this.pick('В переписке', 'edits', [['chip', 'Кнопка'], ['open', 'Сразу'], ['off', 'Скрыть']])),
-      this.sec('Хранение', this.pick('Обычные сообщения', 'keep', [[7, '7 дней'], [30, '30'], [90, '90'], [0, 'Всегда']]),
-        this.sure('Очистить всю историю', async () => { await Store.wipe(); this.toast('История очищена'); })),
-      h('p', { class: 'ver' }, 'Версия 0.2'));
+      this.flag('Не отмечать прочитанным', 'noRead'), this.flag('Не показывать, что я печатаю', 'noType'), h('hr'),
+      this.flag('Удалённые в переписке', 'del'), this.flag('И мои удалённые', 'mine'),
+      this.pick('Правки', 'edits', [['chip', 'Кнопкой'], ['open', 'Сразу'], ['off', 'Скрыть']]), h('hr'),
+      this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
+      this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }),
+      h('p', { class: 'ver' }, 'Версия 0.3'));
   },
 
   // ── детали
-  sec: (n, ...k) => h('section', { class: 'sec' }, h('h3', {}, n), k),
+  fold(n, id, body) {
+    const d = h('details', { class: 'fold', open: this['f_' + id], ontoggle: () => { this['f_' + id] = d.open; } }, h('summary', {}, n), body());
+    return d;
+  },
   seg(opts, cur, cb) {
     const el = h('div', { class: 'seg' }, opts.map(([v, n]) => h('button', { type: 'button', 'aria-pressed': String(v === cur), onclick: e => { for (const b of el.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); cb(v); } }, n)));
     return el;
@@ -1360,15 +1367,16 @@ const Panel = {
   // std — показать, пока своё значение не задано
   range(n, k, a, b, u, std) {
     const raw = Cfg.v[k], none = std != null && raw === Cfg.def[k], say = h('output', {}, none ? 'как в ВК' : raw + u);
-    const inp = h('input', { type: 'range', min: String(a), max: String(b), 'aria-label': n, oninput: () => { say.textContent = inp.value + u; Cfg.set({ [k]: Number(inp.value) }); } });
+    const x = std != null ? h('button', { type: 'button', class: 'ic sm', title: 'Как в ВК', 'aria-label': n + ': как в ВК', css: { visibility: none ? 'hidden' : '' }, onclick: () => { Cfg.set({ [k]: Cfg.def[k] }); inp.value = std; say.textContent = 'как в ВК'; x.style.visibility = 'hidden'; } }, icon('x', 12)) : null;
+    const inp = h('input', { type: 'range', min: String(a), max: String(b), 'aria-label': n, oninput: () => { say.textContent = inp.value + u; if (x) x.style.visibility = ''; Cfg.set({ [k]: Number(inp.value) }); } });
     inp.value = none ? std : raw;
-    return h('div', { class: 'opt col' }, h('div', { class: 'line' }, h('span', {}, n), say,
-      std != null ? h('button', { type: 'button', class: 'ic sm', title: 'Как в ВК', 'aria-label': n + ': как в ВК', onclick: () => { Cfg.set({ [k]: Cfg.def[k] }); inp.value = std; say.textContent = 'как в ВК'; } }, icon('x', 13)) : null), inp);
+    return h('div', { class: 'opt sl' }, h('span', {}, n), inp, say, x);
   },
   color(n, k, std) {
-    const inp = h('input', { type: 'color', 'aria-label': n, oninput: () => Cfg.set({ [k]: inp.value }) });
+    const x = h('button', { type: 'button', class: 'ic sm', title: 'Сбросить', 'aria-label': n + ': сбросить', css: { visibility: Cfg.v[k] ? '' : 'hidden' }, onclick: () => { Cfg.set({ [k]: '' }); inp.value = std; x.style.visibility = 'hidden'; } }, icon('x', 12));
+    const inp = h('input', { type: 'color', 'aria-label': n, oninput: () => { x.style.visibility = ''; Cfg.set({ [k]: inp.value }); } });
     inp.value = Cfg.v[k] || std;
-    return h('div', { class: 'opt' }, h('span', {}, n), h('span', { class: 'line' }, inp, h('button', { type: 'button', class: 'ic sm', title: 'Как в теме', 'aria-label': n + ': как в теме', onclick: () => { Cfg.set({ [k]: '' }); inp.value = std; } }, icon('x', 13))));
+    return h('div', { class: 'opt' }, h('span', {}, n), h('span', { class: 'line' }, x, inp));
   },
   sure(n, cb) {
     let on = 0;
@@ -1390,43 +1398,43 @@ button { border: 0; background: none; padding: 0; cursor: pointer; text-align: l
 .fab { position: fixed; left: 8px; bottom: 8px; z-index: 2147483000; display: flex; align-items: center; gap: 4px; min-width: 32px; height: 32px; padding: 0 7px; border-radius: 6px; color: var(--tx2); }
 .fab:hover { color: var(--tx); background: var(--fl); } .fab.on { display: none; }
 .cnt { font-variant-numeric: tabular-nums; color: var(--tx); }
-.box { position: fixed; left: 0; top: 0; bottom: 0; z-index: 2147483000; width: min(400px, 100vw); display: flex; flex-direction: column; background: var(--bg); border-right: 1px solid var(--ln); }
-header { display: flex; align-items: center; padding: 0 12px 0 20px; height: 48px; flex: none; }
-nav { display: flex; gap: 20px; flex: 1; font-size: 15px; font-weight: 500; }
-nav button { height: 48px; color: var(--tx2); } nav button:hover, nav button[aria-selected="true"] { color: var(--tx); }
+.box { position: fixed; left: 8px; bottom: 8px; z-index: 2147483000; width: min(332px, calc(100vw - 16px)); height: min(456px, calc(100vh - 16px)); display: flex; flex-direction: column; overflow: hidden; border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 1px var(--ln), 0 4px 16px rgba(0,0,0,.25); }
+header { display: flex; align-items: center; padding: 0 6px 0 14px; height: 40px; flex: none; }
+nav { display: flex; gap: 16px; flex: 1; font-weight: 500; }
+nav button { height: 40px; color: var(--tx2); } nav button:hover, nav button[aria-selected="true"] { color: var(--tx); }
 .ic { flex: none; width: 32px; height: 32px; border-radius: 6px; display: grid; place-items: center; color: var(--tx2); } .ic:hover { background: var(--fl); color: var(--tx); } .ic.sm { width: 24px; height: 24px; }
-.body { flex: 1; min-height: 0; overflow: auto; padding: 0 20px 24px; scrollbar-width: thin; scrollbar-color: var(--ln) transparent; overscroll-behavior: contain; }
+.body { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 12px; scrollbar-width: thin; scrollbar-color: var(--ln) transparent; overscroll-behavior: contain; }
 .line { display: flex; align-items: center; gap: 8px; }
 .bar { position: sticky; top: 0; z-index: 2; padding-bottom: 8px; background: var(--bg); } .bar .line { justify-content: space-between; }
-.seg { display: flex; flex-wrap: wrap; gap: 0 16px; } .seg button { padding: 7px 0; color: var(--tx2); white-space: nowrap; } .seg button:hover, .seg button[aria-pressed="true"] { color: var(--tx); } .seg button[aria-pressed="true"] { box-shadow: inset 0 -2px 0 currentColor; }
-.inp { width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--fl); outline: none; } .inp:focus { box-shadow: 0 0 0 1px var(--ac); } .inp::placeholder { color: var(--tx2); }
+.seg { display: flex; flex-wrap: wrap; gap: 0 14px; } .seg button { padding: 5px 0; color: var(--tx2); white-space: nowrap; } .seg button:hover, .seg button[aria-pressed="true"] { color: var(--tx); } .seg button[aria-pressed="true"] { box-shadow: inset 0 -2px 0 currentColor; }
+.inp { width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--fl); outline: none; } .inp:focus { box-shadow: 0 0 0 1px var(--ac); } .inp::placeholder { color: var(--tx2); }
 textarea.inp { display: block; height: auto; padding: 8px 10px; resize: vertical; } .code { font: 12px/17px Consolas, monospace; }
-h3 { margin: 0 0 8px; font-size: 15px; font-weight: 500; }
-.list h3 { margin: 18px 0 4px; font-size: 13px; font-weight: 400; color: var(--tx2); } .list h3:first-child { margin-top: 6px; }
-.row { display: flex; gap: 10px; padding: 8px 0; }
+hr { height: 1px; margin: 6px 0; border: 0; background: var(--ln); }
+.list h3 { margin: 12px 0 2px; font-size: 13px; font-weight: 400; color: var(--tx2); } .list h3:first-child { margin-top: 6px; }
+.row { display: flex; gap: 8px; padding: 6px 0; }
 .row .go { opacity: 0; } .row:hover .go, .go:focus-visible { opacity: 1; }
 .in { flex: 1; min-width: 0; overflow-wrap: anywhere; } .in b { font-weight: 500; }
-.ava { flex: none; width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: var(--fl); color: var(--tx2); }
+.ava { flex: none; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: var(--fl); color: var(--tx2); }
 details { margin-top: 6px; } summary { cursor: pointer; color: var(--tx2); }
-.empty { margin: 34px 0; text-align: center; color: var(--tx2); } .ver { margin: 24px 0 0; color: var(--tx2); }
-.sec { padding: 14px 0; } .sec > .seg { margin-bottom: 6px; }
-.walls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 6px 0; }
+.empty { margin: 34px 0; text-align: center; color: var(--tx2); } .ver { margin: 8px 0 0; color: var(--tx2); }
+.fold { margin: 0; } .fold summary { padding: 7px 0; } .fold summary:hover { color: var(--tx); }
+.walls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0; }
 .walls button { position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 4px; } .walls img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .walls button:hover img { filter: brightness(1.18); } .walls button[aria-pressed="true"]::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--tx); border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.5); }
-.acts { gap: 20px; } .lnk { padding: 7px 0; color: var(--vkui--color_text_link, var(--ac)); } .lnk:hover { text-decoration: underline; } .lnk.bad { color: #e5736b; }
-.themes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 8px; margin-bottom: 8px; }
+.acts { gap: 20px; } .lnk { padding: 6px 0; color: var(--vkui--color_text_link, var(--ac)); } .lnk:hover { text-decoration: underline; } .lnk.bad { color: #e5736b; }
+.themes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 4px 0; }
 .themes button { color: var(--tx2); font-size: 12px; } .themes button:hover, .themes button[aria-pressed="true"] { color: var(--tx); }
-.themes i { position: relative; display: block; height: 44px; margin-bottom: 4px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--ln); } .themes button[aria-pressed="true"] i { box-shadow: 0 0 0 2px var(--tx); }
-.themes i::before, .themes i::after { content: ''; position: absolute; height: 8px; border-radius: 4px; } .themes i::before { left: 8px; top: 11px; width: 55%; background: var(--a); } .themes i::after { right: 8px; bottom: 11px; width: 36%; background: var(--b); }
-.fonts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 12px; font-size: 15px; } .fonts button { padding: 6px 0; color: var(--tx2); } .fonts button:hover { color: var(--tx); } .fonts button[aria-pressed="true"] { color: var(--vkui--color_text_link, var(--ac)); }
-.opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; } label.opt { cursor: pointer; } .opt.col { display: block; padding: 8px 0; }
-output { margin-left: auto; color: var(--tx2); font-variant-numeric: tabular-nums; }
+.themes i { position: relative; display: block; height: 32px; margin-bottom: 2px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--ln); } .themes button[aria-pressed="true"] i { box-shadow: 0 0 0 2px var(--tx); }
+.themes i::before, .themes i::after { content: ''; position: absolute; height: 6px; border-radius: 3px; } .themes i::before { left: 6px; top: 7px; width: 55%; background: var(--a); } .themes i::after { right: 6px; bottom: 7px; width: 36%; background: var(--b); }
+select.inp { width: 170px; height: 28px; padding: 0 6px; } option { color: #111; background: #fff; }
+.opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; } label.opt { cursor: pointer; } .sl { gap: 8px; } .sl > span { flex: 0 0 84px; } .sl input { flex: 1; min-width: 0; }
+output { flex: 0 0 56px; text-align: right; color: var(--tx2); font-variant-numeric: tabular-nums; }
 input[type="range"] { display: block; width: 100%; height: 20px; margin: 0; appearance: none; background: none; cursor: pointer; }
 input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: color-mix(in srgb, var(--tx) 25%, transparent); } input[type="range"]::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -6px; border-radius: 50%; background: var(--tx); }
 input[type="range"]::-moz-range-track { height: 2px; background: color-mix(in srgb, var(--tx) 25%, transparent); } input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--tx); }
-input[type="color"] { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: none; cursor: pointer; } input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; } input[type="color"]::-webkit-color-swatch { border: 0; } input[type="color"]::-moz-color-swatch { border: 0; }
+input[type="color"] { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: none; cursor: pointer; } input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; } input[type="color"]::-webkit-color-swatch { border: 0; } input[type="color"]::-moz-color-swatch { border: 0; }
 .sws { appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 10px; background: color-mix(in srgb, var(--tx) 25%, transparent); cursor: pointer; transition: background .15s; } .sws::after { content: ''; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; } .sws:checked { background: var(--ac); } .sws:checked::after { transform: translateX(14px); }
-.btn { flex: none; height: 34px; padding: 0 14px; border-radius: 6px; background: var(--fl); } .btn:hover { background: var(--ln); } .btn.main { background: var(--ac); color: var(--vkui--color_text_contrast_themed, #fff); }
+.btn { flex: none; height: 30px; padding: 0 14px; border-radius: 6px; background: var(--fl); } .btn:hover { background: var(--ln); } .btn.main { background: var(--ac); color: var(--vkui--color_text_contrast_themed, #fff); }
 .pop { position: fixed; z-index: 2147483001; display: flex; flex-direction: column; gap: 10px; width: 264px; padding: 14px; border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 1px var(--ln), 0 6px 20px rgba(0,0,0,.35); } .pop b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dots { display: flex; justify-content: space-between; align-items: center; } .dot { width: 20px; height: 20px; border-radius: 50%; } .dot[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--tx); } .dots input { width: 20px; height: 20px; } .dots .none { border: 1px dashed var(--tx2); } .dots .none::-webkit-color-swatch { background: none !important; } .dots .none::-moz-color-swatch { background: none !important; }
 .words { display: flex; flex-wrap: wrap; gap: 4px 14px; } .words button:hover { text-decoration: underline; }

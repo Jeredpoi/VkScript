@@ -63,7 +63,7 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     ok(tag + ': поиск по автору', (await p.$$('.row')).length === 4);
     await p.fill('.bar .inp', ''); await p.click('text=Изменённые'); await p.waitForTimeout(500);
     ok(tag + ': журнал изменённых', (await p.$$('.row')).length === 1);
-    await p.click('text=Оформление'); await p.click('button:text-is("Синяя")'); await p.click('button[aria-label="Ночной Токио"]'); await p.waitForFunction(() => { const v = document.querySelector('.vks-bg video'); return v && v.readyState > 1; });
+    await p.click('nav >> text=Вид'); await p.click('button:text-is("Синяя")'); await p.click('nav >> text=Фон'); await p.click('button[aria-label="Ночной Токио"]'); await p.waitForFunction(() => { const v = document.querySelector('.vks-bg video'); return v && v.readyState > 1; });
     await p.waitForTimeout(500);
     ok(tag + ': тема применилась', await p.evaluate(() => getComputedStyle(document.body).getPropertyValue('--vkui--color_text_primary').trim() === '#e2e6ec'));
     await p.screenshot({ path: `${OUT}/${tag}-3.png` });
@@ -72,14 +72,14 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.waitForSelector('.vks-pict');
     await go();
     ok(tag + ': свой фон пережил перезагрузку', !!(await p.waitForSelector('.vks-pict', { timeout: 3000 }).catch(() => null)));
-    await p.keyboard.press('Alt+KeyV'); await p.click('text=Оформление'); await p.click('text=Только в этом чате'); await p.click('text=Машины'); await p.click('button[aria-label="BMW M5"]'); await p.waitForTimeout(900);
+    await p.keyboard.press('Alt+KeyV'); await p.click('nav >> text=Фон'); await p.click('text=Этот чат'); await p.click('text=Машины'); await p.click('button[aria-label="BMW M5"]'); await p.waitForTimeout(900);
     const box = await p.evaluate(() => { const r = x => { const b = document.querySelector(x).getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round).join(); }; return [r('.vks-bg'), r('.ConvoMain')]; });
     ok(tag + ': фон чата лежит ровно под перепиской', box[0] === box[1], box);
     await p.screenshot({ path: `${OUT}/${tag}-4.png` });
-    await p.click('text=85%'); await p.waitForTimeout(600);
+    await p.click('nav >> text=Вид'); await p.click('text=85%'); await p.waitForTimeout(600);
     ok(tag + ': ширина меняется', await p.evaluate(() => document.querySelector('#page_body').offsetWidth) > 950, await p.evaluate(() => document.querySelector('#page_body').offsetWidth));
     ok(tag + ': меню и переписка в один ряд', await p.evaluate(() => document.querySelector('#page_body').getBoundingClientRect().top < 100));
-    await p.click('nav >> text=Настройки'); await p.click('text=Показывать мои удалённые'); await p.waitForTimeout(300);
+    await p.click('nav >> text=Настройки'); await p.click('text=И мои удалённые'); await p.waitForTimeout(300);
     ok(tag + ': мои удалённые включаются', (await txt('.vks-ghost')).some(x => x.includes('Принято')));
     await p.screenshot({ path: `${OUT}/${tag}-5.png` });
     // нечиталка и неписалка
@@ -94,7 +94,7 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     z = await hit('execute', { code, v: '5.2' }); ok(tag + ': из связки вырезано только «прочитано»', !/markAsRead/.test(z[0][0][1].code) && /API\.users\.get/.test(z[0][0][1].code) && /getServerTime/.test(z[0][0][1].code) && z[0][0][1].v === '5.2', z);
     z = await hit('batch.call', { requests: JSON.stringify([{ id: '0', method: 'messages.markAsRead', params: {} }, { id: '1', method: 'users.get', params: {} }]) }); ok(tag + ': и из пакета', JSON.parse(z[0][0][1].requests).map(r => r.method).join() === 'utils.getServerTime,users.get', z);
     z = await hit('messages.send', { message: 'x' }); ok(tag + ': отправка сообщений не задета', z[0].length === 1);
-    await p.click('text=Очистить всю историю'); await p.click('text=Точно?'); await p.waitForTimeout(600);
+    await p.click('text=Очистить историю'); await p.click('text=Точно?'); await p.waitForTimeout(600);
     ok(tag + ': очистка', !(await p.$('.vks-ghost')));
     // теги
     await p.keyboard.press('Alt+KeyV');
