@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.9.7
+// @version      0.9.8
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -118,7 +118,7 @@ const Cfg = {
     theme: '', accent: '', bg: { k: '' }, chatBg: {}, bgWhere: 'page', dim: 35, blur: 0, solid: 82, speed: 25,
     font: '', size: 0, radius: -1, bubIn: '', bubOut: '', ava: '', width: 0, garland: true, css: '',
     del: true, mine: false, edits: 'chip', keep: 30, noRead: false, noType: false, readOf: {}, typeOf: {}, fast: true, tags: {}, tagOf: {}, sort: '',
-    tpl: [], tplOn: true, askCall: true, noPlayed: false, noStat: true, adm: true, snow: '', wid: [], wNote: '', wName: '', wDate: '', clear: true, fc: true, veil: false, stk: 100,
+    tpl: [], tplOn: true, askCall: true, noPlayed: false, noStat: true, adm: true, snow: '', wid: [], wNote: '', wName: '', wDate: '', clear: true, foot: false, fc: true, veil: false, stk: 100,
     vName: true, vAva: true, vText: false, vList: false, vAtt: false, vPow: 6, vHover: true, vKey: '',
   },
   v: null, subs: [],
@@ -199,7 +199,7 @@ const Log = {
   report() {
     const s = List.state(), a = s && List.all(), fl = List.st && List.st.featureFlags, c = s && [...s.convos.values()].find(c => List.last(c)), it = c && List.last(c);
     const out = {
-      версия: '0.9.7', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
+      версия: '0.9.8', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
       чатов: s && s.convos.size, людей: s && s.peers && s.peers.size, ещё: a && a.hasMore, сбросов: s && s.meta && s.meta.resyncCount,
       выбрано: List.sel && List.sel.size, удаляется: List.run && { i: List.run.i, n: List.run.n }, загрузка: !!List.loading,
       колонка: ['#layout_sidebar', '.side_bar', '.vks-wid', '#page_body'].map(s => { const e = D.querySelector(s), r = e && e.getBoundingClientRect(); return [s, r ? [r.left, r.top, r.width, r.height].map(Math.round).join(' ') : 'нет']; }), виджеты: Cfg.v.wid,
@@ -1653,6 +1653,42 @@ const Veil = {
   },
 };
 
+// ───── клавиши при правке ─────
+// Когда курсор не в поле, ВК по Esc закрывает чат, а стрелками и Enter уводит в другой. Во время правки это теряет набранное
+const Keys = {
+  last: '', at: 0, off: 0,
+  start() {
+    W.addEventListener('keydown', e => this.key(e), true);
+    D.addEventListener('pointerdown', e => this.mark('мышь ' + (String(e.target.className && e.target.className.baseVal === undefined ? e.target.className : '').match(/[A-Za-z]+__[A-Za-z]+/) || [e.target.nodeName])[0]), { passive: true, capture: true });
+  },
+  mark(s) { this.last = s + (D.querySelector('.ConvoComposer__editing') ? ', правка' : ''); this.at = Date.now(); },
+  // для отчёта: что нажали перед сменой чата
+  why() { return this.last ? `${this.last}, ${((Date.now() - this.at) / 1000).toFixed(1)} с назад` : ''; },
+  key(e) {
+    const k = e.key;
+    if (!['Escape', 'ArrowUp', 'ArrowDown', 'Enter'].includes(k)) { if (this.last !== 'набор') this.mark('набор'); this.at = Date.now(); return; }
+    if (!e.isTrusted) return;
+    const ed = D.querySelector('.ConvoComposer__editing'), f = D.querySelector('.ConvoComposer .ComposerInput__input[contenteditable="true"], .ConvoMain .ComposerInput__input[contenteditable="true"]'), out = e.target === D.body || e.target === D.documentElement;
+    this.mark(k + (out ? ' мимо поля' : ''));
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing || !f || Tags.box || List.sel || D.querySelector('.RE_ModalView:not(.RE_ModalView--hidden), [class*="MediaViewer"], .ConvoMain [role="menu"], .MEConfig [role="menu"]')) return;
+    const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+    if (k === 'Escape') {
+      const mine = f.contains(e.target);
+      if (!out && !mine) return;
+      if (ed) {
+        this.off = Date.now();
+        if (out) { stop(); const x = ed.querySelector('[data-testid="vkme_composer_editing_remove"]') || ed.querySelector('button'); f.focus({ preventScroll: true }); x && x.click(); }
+      // правку только что отменили: второй Esc подряд закрыл бы чат
+      } else if (e.repeat || Date.now() - this.off < 1200) stop();
+      return;
+    }
+    if (!out) return;
+    stop();
+    f.focus({ preventScroll: true });
+    if (k === 'ArrowUp' && !ed && !e.repeat) f.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: k, bubbles: true, cancelable: true }));
+  },
+};
+
 // ───── список фонов ─────
 // Файл собирает tools/walls.py: раздел, название, вид (v — видео Mixkit, p — фото из walls/), id, акцент, превью
 const WALLS = [
@@ -1923,7 +1959,13 @@ const Look = {
     this.apply();
     Cfg.subs.push(() => this.apply());
     // ВК меняет адрес без перезагрузки, а блок переписки появляется позже
-    setInterval(() => { if (this.path !== location.href) { this.path = location.href; this.apply(); } else this.fit(); }, 400);
+    let was = peerNow();
+    setInterval(() => {
+      const p = peerNow();
+      if (p !== was) { Log.add(p ? was ? 'другой чат' : 'открыт чат' : 'чат закрыт', Keys.why()); was = p; }
+      this.foot();
+      if (this.path !== location.href) { this.path = location.href; this.apply(); } else this.fit();
+    }, 400);
     D.addEventListener('visibilitychange', () => this.fx());
     W.addEventListener('resize', () => { this.fit(); this.bake(); });
     still.addEventListener('change', () => this.fx());
@@ -2172,6 +2214,17 @@ const Look = {
     l.style.setProperty('--sh', light ? `rgba(255,255,255,${Math.max(0, Math.min(.92, x)).toFixed(3)})` : `rgba(0,0,0,${Math.max(0, Math.min(.85, x)).toFixed(3)})`);
     l.classList.toggle('clear', !!c.clear);
   },
+  // Служебные ссылки ВК под меню: «Блог», «Разработчикам», «Информация о контенте»
+  foot() {
+    const side = D.querySelector('#layout_sidebar, .side_bar_inner');
+    if (!side) return;
+    for (const a of side.querySelectorAll('#l_content_disclaimer, .left_menu_nav_wrap, a[href*="/blog"], a[href*="/dev"], a[href*="/about"]')) {
+      if (a.closest('.LeftMenu__item, .vks-wid') || !side.querySelector('.LeftMenu__item')) continue;
+      let n = a;
+      while (n.parentElement !== side && !n.parentElement.querySelector('.LeftMenu__item')) n = n.parentElement;
+      if (n.classList.contains('vks-foot') === !!Cfg.v.foot) n.classList.toggle('vks-foot', !Cfg.v.foot);
+    }
+  },
   // Где лежат блоки ВК. Левое меню своей подложки не имеет — кладём её в слое фона, вёрстку ВК не трогаем
   areas() {
     const box = s => { const e = D.querySelector(s), b = e && e.getBoundingClientRect(); return b && b.width && b.height ? b : null; };
@@ -2237,6 +2290,7 @@ const Look = {
   },
 };
 const BG_CSS = `
+.vks-foot { display: none !important; }
 .vks-bg { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: -1; overflow: hidden; pointer-events: none; }
 .vks-bgi { position: absolute; inset: var(--out, 0px); filter: var(--blur, none); }
 .vks-snow { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; } .vks-snow.front { z-index: 2147482000; }
@@ -2486,7 +2540,7 @@ const Panel = {
       D.querySelector('.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]') || !c.garland ? this.flag('Гирлянда', 'garland') : null,
       still.matches ? null : this.snow(),
       this.range('Стикеры', 'stk', 30, 100, '%'),
-      this.flag('Быстрые чаты в углу', 'fc'), this.flag('Звезда у админов бесед', 'adm'),
+      this.flag('Быстрые чаты в углу', 'fc'), this.flag('Ссылки ВК под меню', 'foot'), this.flag('Звезда у админов бесед', 'adm'),
       this.fold('Свой CSS', 'css', () => h('textarea', { class: 'inp code', rows: 4, spellcheck: false, 'aria-label': 'Свой CSS', onchange: e => Cfg.set({ css: e.target.value }) }, c.css)),
       this.sure('Сбросить фон и вид', () => {
         const d = structuredClone(Cfg.def);
@@ -2528,7 +2582,7 @@ const Panel = {
       this.pick('Правки', 'edits', [['chip', 'Кнопкой'], ['open', 'Сразу'], ['off', 'Скрыть']]), h('hr'),
       this.flag('Быстрое открытие чатов', 'fast'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
-      h('div', { class: 'opt' }, this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }), h('span', { class: 'ver' }, 'Версия 0.9.7')));
+      h('div', { class: 'opt' }, this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }), h('span', { class: 'ver' }, 'Версия 0.9.8')));
   },
 
   veil() {
@@ -2665,6 +2719,7 @@ Chat.start();
 Tags.start();
 Call.start();
 Veil.start();
+Keys.start();
 Snow.start();
 Wid.start();
 List.start();

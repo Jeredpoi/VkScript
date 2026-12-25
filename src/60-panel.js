@@ -234,7 +234,7 @@ const Panel = {
       D.querySelector('.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]') || !c.garland ? this.flag('Гирлянда', 'garland') : null,
       still.matches ? null : this.snow(),
       this.range('Стикеры', 'stk', 30, 100, '%'),
-      this.flag('Быстрые чаты в углу', 'fc'), this.flag('Звезда у админов бесед', 'adm'),
+      this.flag('Быстрые чаты в углу', 'fc'), this.flag('Ссылки ВК под меню', 'foot'), this.flag('Звезда у админов бесед', 'adm'),
       this.fold('Свой CSS', 'css', () => h('textarea', { class: 'inp code', rows: 4, spellcheck: false, 'aria-label': 'Свой CSS', onchange: e => Cfg.set({ css: e.target.value }) }, c.css)),
       this.sure('Сбросить фон и вид', () => {
         const d = structuredClone(Cfg.def);

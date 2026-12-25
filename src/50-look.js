@@ -42,7 +42,13 @@ const Look = {
     this.apply();
     Cfg.subs.push(() => this.apply());
     // ВК меняет адрес без перезагрузки, а блок переписки появляется позже
-    setInterval(() => { if (this.path !== location.href) { this.path = location.href; this.apply(); } else this.fit(); }, 400);
+    let was = peerNow();
+    setInterval(() => {
+      const p = peerNow();
+      if (p !== was) { Log.add(p ? was ? 'другой чат' : 'открыт чат' : 'чат закрыт', Keys.why()); was = p; }
+      this.foot();
+      if (this.path !== location.href) { this.path = location.href; this.apply(); } else this.fit();
+    }, 400);
     D.addEventListener('visibilitychange', () => this.fx());
     W.addEventListener('resize', () => { this.fit(); this.bake(); });
     still.addEventListener('change', () => this.fx());
@@ -291,6 +297,17 @@ const Look = {
     l.style.setProperty('--sh', light ? `rgba(255,255,255,${Math.max(0, Math.min(.92, x)).toFixed(3)})` : `rgba(0,0,0,${Math.max(0, Math.min(.85, x)).toFixed(3)})`);
     l.classList.toggle('clear', !!c.clear);
   },
+  // Служебные ссылки ВК под меню: «Блог», «Разработчикам», «Информация о контенте»
+  foot() {
+    const side = D.querySelector('#layout_sidebar, .side_bar_inner');
+    if (!side) return;
+    for (const a of side.querySelectorAll('#l_content_disclaimer, .left_menu_nav_wrap, a[href*="/blog"], a[href*="/dev"], a[href*="/about"]')) {
+      if (a.closest('.LeftMenu__item, .vks-wid') || !side.querySelector('.LeftMenu__item')) continue;
+      let n = a;
+      while (n.parentElement !== side && !n.parentElement.querySelector('.LeftMenu__item')) n = n.parentElement;
+      if (n.classList.contains('vks-foot') === !!Cfg.v.foot) n.classList.toggle('vks-foot', !Cfg.v.foot);
+    }
+  },
   // Где лежат блоки ВК. Левое меню своей подложки не имеет — кладём её в слое фона, вёрстку ВК не трогаем
   areas() {
     const box = s => { const e = D.querySelector(s), b = e && e.getBoundingClientRect(); return b && b.width && b.height ? b : null; };
@@ -356,6 +373,7 @@ const Look = {
   },
 };
 const BG_CSS = `
+.vks-foot { display: none !important; }
 .vks-bg { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: -1; overflow: hidden; pointer-events: none; }
 .vks-bgi { position: absolute; inset: var(--out, 0px); filter: var(--blur, none); }
 .vks-snow { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; } .vks-snow.front { z-index: 2147482000; }

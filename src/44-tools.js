@@ -123,3 +123,39 @@ const Veil = {
     if (Panel.shown && Panel.tab === 'set') Panel.redo();
   },
 };
+
+// ───── клавиши при правке ─────
+// Когда курсор не в поле, ВК по Esc закрывает чат, а стрелками и Enter уводит в другой. Во время правки это теряет набранное
+const Keys = {
+  last: '', at: 0, off: 0,
+  start() {
+    W.addEventListener('keydown', e => this.key(e), true);
+    D.addEventListener('pointerdown', e => this.mark('мышь ' + (String(e.target.className && e.target.className.baseVal === undefined ? e.target.className : '').match(/[A-Za-z]+__[A-Za-z]+/) || [e.target.nodeName])[0]), { passive: true, capture: true });
+  },
+  mark(s) { this.last = s + (D.querySelector('.ConvoComposer__editing') ? ', правка' : ''); this.at = Date.now(); },
+  // для отчёта: что нажали перед сменой чата
+  why() { return this.last ? `${this.last}, ${((Date.now() - this.at) / 1000).toFixed(1)} с назад` : ''; },
+  key(e) {
+    const k = e.key;
+    if (!['Escape', 'ArrowUp', 'ArrowDown', 'Enter'].includes(k)) { if (this.last !== 'набор') this.mark('набор'); this.at = Date.now(); return; }
+    if (!e.isTrusted) return;
+    const ed = D.querySelector('.ConvoComposer__editing'), f = D.querySelector('.ConvoComposer .ComposerInput__input[contenteditable="true"], .ConvoMain .ComposerInput__input[contenteditable="true"]'), out = e.target === D.body || e.target === D.documentElement;
+    this.mark(k + (out ? ' мимо поля' : ''));
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing || !f || Tags.box || List.sel || D.querySelector('.RE_ModalView:not(.RE_ModalView--hidden), [class*="MediaViewer"], .ConvoMain [role="menu"], .MEConfig [role="menu"]')) return;
+    const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+    if (k === 'Escape') {
+      const mine = f.contains(e.target);
+      if (!out && !mine) return;
+      if (ed) {
+        this.off = Date.now();
+        if (out) { stop(); const x = ed.querySelector('[data-testid="vkme_composer_editing_remove"]') || ed.querySelector('button'); f.focus({ preventScroll: true }); x && x.click(); }
+      // правку только что отменили: второй Esc подряд закрыл бы чат
+      } else if (e.repeat || Date.now() - this.off < 1200) stop();
+      return;
+    }
+    if (!out) return;
+    stop();
+    f.focus({ preventScroll: true });
+    if (k === 'ArrowUp' && !ed && !e.repeat) f.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: k, bubbles: true, cancelable: true }));
+  },
+};

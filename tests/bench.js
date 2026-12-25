@@ -271,6 +271,14 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     q = await p.$$eval('.vks-bgi .vks-fr canvas', a => [a.length, a.some(c => c.width > 0 && getComputedStyle(c).opacity > 0)]).catch(() => []); ok(tag + ': кадры фона перетекают', q[0] === 5 && q[1], q); ok(tag + ': фон идёт медленно', (await p.$eval('.vks-bg video', v => v.playbackRate)) === .25);
     q = await p.evaluate(() => { const s = document.querySelector('.vks-soft'), c = getComputedStyle(s); return [c.visibility, c.clipPath.startsWith('path('), s.querySelectorAll('canvas').length, getComputedStyle(document.querySelector('.vks-shade')).backgroundColor]; }); ok(tag + ': под текстом мягкий фон', q[0] === 'visible' && q[1] && q[2] === 1, q);
     q = await p.evaluate(() => { const a = document.querySelector('.vks-bare').getBoundingClientRect(), b = document.querySelector('.LeftMenu__root--D0gbZ').getBoundingClientRect(), c = document.querySelector('.VKCOMMessenger__reforgedRoot').getBoundingClientRect(); return [a.left, b.left + 150, a.right, c.left]; }); ok(tag + ': подложка меню с полями', q[1] - q[0] >= 8 && q[2] <= q[3], q);
+    q = await p.evaluate(() => [...document.querySelectorAll('.t-foot, #l_content_disclaimer, .LeftMenu__item')].map(e => e.offsetHeight > 0)); ok(tag + ': ссылки под меню убраны', q.filter(x => !x).length === 2 && q.filter(x => x).length === 7, q);
+    // правка: клавиши мимо поля не уводят из чата
+    await p.focus('.ComposerInput__input');
+    await p.evaluate(() => { window.vkKeys = []; document.addEventListener('keydown', e => { vkKeys.push(e.key + (e.target === document.body ? ' мимо' : '')); }); const d = document.createElement('div'); d.className = 'ConvoComposer__editing'; const b = document.createElement('button'); b.onclick = () => d.remove(); d.append(b); document.querySelector('.ConvoMain__composerContent').prepend(d); document.activeElement.blur(); });
+    await p.keyboard.press('Enter'); q = await p.evaluate(() => [vkKeys.join(), document.activeElement.className]); ok(tag + ': Enter мимо поля вернул в поле', q[0] === '' && /ComposerInput__input/.test(q[1]), q);
+    await p.evaluate(() => document.activeElement.blur()); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); q = await p.evaluate(() => [vkKeys.join(), !!document.querySelector('.ConvoComposer__editing')]); ok(tag + ': Esc отменил правку, чат на месте', q[0] === '' && !q[1], q);
+    await p.waitForTimeout(1300); await p.keyboard.press('Escape'); q = await p.evaluate(() => vkKeys.join()); ok(tag + ': обычный Esc работает', q === 'Escape', q);
+    await p.evaluate(() => { vkKeys.length = 0; document.activeElement.blur(); }); await p.keyboard.press('ArrowUp'); q = await p.evaluate(() => vkKeys.join()); ok(tag + ': стрелка вверх уходит в поле', q === 'ArrowUp', q);
     ok(tag + ': без ошибок', !errs.length, errs);
     await ctx.close();
   }));
