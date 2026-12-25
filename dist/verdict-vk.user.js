@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.9.9
+// @version      0.9.10
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -169,7 +169,8 @@ const Log = {
     addEventListener('unhandledrejection', e => this.add('ошибка', this.clean(e.reason && e.reason.message || e.reason)));
     W.vksReport = () => this.report();
   },
-  clean: s => String(s).replace(/https?:\S+/g, 'адрес').replace(/["'«`][^"'»`]*["'»`]/g, '«…»').replace(/\d+/g, '#').slice(0, 160),
+  // номер ошибки React оставляем: без него не понять, что сломалось
+  clean(s) { const n = /React error #\d+/.exec(s); return (n ? n[0] + '; ' : '') + String(s).replace(/https?:\S+/g, 'адрес').replace(/["'«`][^"'»`]*["'»`]/g, '«…»').replace(/\d+/g, '#').slice(0, 160); },
   add(...x) {
     this.a.push([Date.now(), ...x]);
     if (this.a.length > 900) this.a.splice(0, 200);
@@ -199,10 +200,12 @@ const Log = {
   report() {
     const s = List.state(), a = s && List.all(), fl = List.st && List.st.featureFlags, c = s && [...s.convos.values()].find(c => List.last(c)), it = c && List.last(c);
     const out = {
-      версия: '0.9.9', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
+      версия: '0.9.10', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
       чатов: s && s.convos.size, людей: s && s.peers && s.peers.size, ещё: a && a.hasMore, сбросов: s && s.meta && s.meta.resyncCount,
       выбрано: List.sel && List.sel.size, удаляется: List.run && { i: List.run.i, n: List.run.n }, загрузка: !!List.loading,
       колонка: ['#layout_sidebar', '.side_bar', '.vks-wid', '#page_body'].map(s => { const e = D.querySelector(s), r = e && e.getBoundingClientRect(); return [s, r ? [r.left, r.top, r.width, r.height].map(Math.round).join(' ') : 'нет']; }), виджеты: Cfg.v.wid,
+      // только переключатели, числа и вид фона: без адресов, текстов и чатов
+      настройки: { ...Object.fromEntries(Object.entries(Cfg.v).filter(([, v]) => typeof v === 'boolean' || typeof v === 'number')), фон: Look.bg().k || 'нет', где: Look.where(), снег: Cfg.v.snow, аватарки: Cfg.v.ava },
       роутер: !!List.router(), вёрстка: [...new Set([...D.querySelectorAll('.ConvoList, .ConvoList > *, .ConvoList__items > *')].map(e => String(e.className)))].slice(0, 30),
       флаги: fl && Object.fromEntries(Object.entries(fl).filter(([, v]) => typeof v !== 'object')), замок: s && s.locks && this.shape(s.locks),
       чат: c && this.shape(c), сообщение: it && this.shape(it), порядок: a && this.shape(a), события: this.a.map(([t, ...x]) => [new Date(t).toISOString().slice(11, 23), ...x]),
@@ -2594,7 +2597,7 @@ const Panel = {
       this.pick('Правки', 'edits', [['chip', 'Кнопкой'], ['open', 'Сразу'], ['off', 'Скрыть']]), h('hr'),
       this.flag('Быстрое открытие чатов', 'fast'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
-      h('div', { class: 'opt' }, this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }), h('span', { class: 'ver' }, 'Версия 0.9.9')));
+      h('div', { class: 'opt' }, this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }), h('span', { class: 'ver' }, 'Версия 0.9.10')));
   },
 
   veil() {

@@ -283,6 +283,9 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.evaluate(() => { vkKeys.length = 0; document.activeElement.blur(); const a = document.createElement('div'); a.className = 'AttachPhotos__link'; a.id = 't-ph'; const v = document.createElement('div'); v.id = 't-view'; v.style.cssText = 'position:fixed;inset:0;z-index:500'; a.onclick = () => document.body.append(v); document.querySelector('.ConvoMain__composerContent').append(a); a.click(); });
     await p.keyboard.press('ArrowUp'); q = await p.evaluate(() => [vkKeys.join(), document.activeElement === document.body]); ok(tag + ': в просмотре фото клавиши не перехвачены', q[0] === 'ArrowUp мимо' && q[1], q);
     await p.waitForTimeout(3300); q = await p.evaluate(() => { const l = JSON.parse(sessionStorage.getItem('vks-log')).filter(x => x[1] === 'щелчок по фото').pop(); document.getElementById('t-view').remove(); document.getElementById('t-ph').remove(); return l && l[2]; }); ok(tag + ': фото в отчёте', q && /t-view/.test(q.стало) && !/t-view/.test(q.было), q);
+    q = await p.evaluate(() => new Promise(r => { const make = URL.createObjectURL; URL.createObjectURL = b => { b.text().then(t => r(JSON.parse(t))); return make.call(URL, b); }; dispatchEvent(new ErrorEvent('error', { message: 'Error: Minified React error #418; visit https://react.dev/errors/418 чат 123456' })); vksReport(); URL.createObjectURL = make; }));
+    const re = q.события.filter(x => x[1] === 'ошибка').pop()[2]; ok(tag + ': номер ошибки React в отчёте', /^React error #418; /.test(re) && !/123456/.test(re), re);
+    ok(tag + ': настройки в отчёте без личного', q.настройки && Object.values(q.настройки).every(v => typeof v !== 'object') && !('css' in q.настройки), q.настройки);
     ok(tag + ': без ошибок', !errs.length, errs);
     await ctx.close();
   }));
