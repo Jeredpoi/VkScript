@@ -301,7 +301,8 @@ const Look = {
     let bare = null;
     if (b && b.width && b.height) {
       const last = Wid.box && [...Wid.box.children].filter(e => e.style.display !== 'none').pop(), end = Math.max(side.id ? (side.firstElementChild || side).getBoundingClientRect().bottom - 6 : b.bottom, wid && last ? last.getBoundingClientRect().bottom + 10 : 0);
-      bare = [b.left - 8, b.top + 8, Math.min(b.width, 170) + 4, end - b.top - 8, 10]; out.push(bare);
+      const x = Math.max(2, b.left - 18); // подписи внизу меню ВК начинает левее пунктов
+      bare = [x, b.top + 8, b.left + Math.min(b.width, 170) - 4 - x, end - b.top - 8, 10]; out.push(bare);
     }
     return { out, bare };
   },

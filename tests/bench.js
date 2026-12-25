@@ -270,6 +270,7 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     ok(tag + ': меню слева на той же подложке', q[0] === q[1] && !/, 0\)|transparent/.test(q[0]), q); await p.screenshot({ path: `${OUT}/${tag}-12.png` });
     q = await p.$$eval('.vks-bgi .vks-fr canvas', a => [a.length, a.some(c => c.width > 0 && getComputedStyle(c).opacity > 0)]).catch(() => []); ok(tag + ': кадры фона перетекают', q[0] === 5 && q[1], q); ok(tag + ': фон идёт медленно', (await p.$eval('.vks-bg video', v => v.playbackRate)) === .25);
     q = await p.evaluate(() => { const s = document.querySelector('.vks-soft'), c = getComputedStyle(s); return [c.visibility, c.clipPath.startsWith('path('), s.querySelectorAll('canvas').length, getComputedStyle(document.querySelector('.vks-shade')).backgroundColor]; }); ok(tag + ': под текстом мягкий фон', q[0] === 'visible' && q[1] && q[2] === 1, q);
+    q = await p.evaluate(() => { const a = document.querySelector('.vks-bare').getBoundingClientRect(), b = document.querySelector('.LeftMenu__root--D0gbZ').getBoundingClientRect(), c = document.querySelector('.VKCOMMessenger__reforgedRoot').getBoundingClientRect(); return [a.left, b.left + 150, a.right, c.left]; }); ok(tag + ': подложка меню с полями', q[1] - q[0] >= 8 && q[2] <= q[3], q);
     ok(tag + ': без ошибок', !errs.length, errs);
     await ctx.close();
   }));

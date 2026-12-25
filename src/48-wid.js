@@ -30,6 +30,7 @@ const Wid = {
     const els = [...this.box.children];
     for (const e of els) e.style.display = e._off ? 'none' : '';
     const top = this.box.getBoundingClientRect().top, over = els.filter(e => !e._off && top + e.offsetTop + e.offsetHeight > innerHeight - 48);
+    for (const e of els) e._cut = over.includes(e);
     for (const e of over) e.style.display = 'none';
     this.box.style.visibility = els.some(e => e.style.display !== 'none') ? '' : 'hidden';
     Look.fit();

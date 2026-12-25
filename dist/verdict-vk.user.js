@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.9.6
+// @version      0.9.7
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -199,7 +199,7 @@ const Log = {
   report() {
     const s = List.state(), a = s && List.all(), fl = List.st && List.st.featureFlags, c = s && [...s.convos.values()].find(c => List.last(c)), it = c && List.last(c);
     const out = {
-      версия: '0.9.6', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
+      версия: '0.9.7', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
       чатов: s && s.convos.size, людей: s && s.peers && s.peers.size, ещё: a && a.hasMore, сбросов: s && s.meta && s.meta.resyncCount,
       выбрано: List.sel && List.sel.size, удаляется: List.run && { i: List.run.i, n: List.run.n }, загрузка: !!List.loading,
       колонка: ['#layout_sidebar', '.side_bar', '.vks-wid', '#page_body'].map(s => { const e = D.querySelector(s), r = e && e.getBoundingClientRect(); return [s, r ? [r.left, r.top, r.width, r.height].map(Math.round).join(' ') : 'нет']; }), виджеты: Cfg.v.wid,
@@ -1795,6 +1795,7 @@ const Wid = {
     const els = [...this.box.children];
     for (const e of els) e.style.display = e._off ? 'none' : '';
     const top = this.box.getBoundingClientRect().top, over = els.filter(e => !e._off && top + e.offsetTop + e.offsetHeight > innerHeight - 48);
+    for (const e of els) e._cut = over.includes(e);
     for (const e of over) e.style.display = 'none';
     this.box.style.visibility = els.some(e => e.style.display !== 'none') ? '' : 'hidden';
     Look.fit();
@@ -2181,7 +2182,8 @@ const Look = {
     let bare = null;
     if (b && b.width && b.height) {
       const last = Wid.box && [...Wid.box.children].filter(e => e.style.display !== 'none').pop(), end = Math.max(side.id ? (side.firstElementChild || side).getBoundingClientRect().bottom - 6 : b.bottom, wid && last ? last.getBoundingClientRect().bottom + 10 : 0);
-      bare = [b.left - 8, b.top + 8, Math.min(b.width, 170) + 4, end - b.top - 8, 10]; out.push(bare);
+      const x = Math.max(2, b.left - 18); // подписи внизу меню ВК начинает левее пунктов
+      bare = [x, b.top + 8, b.left + Math.min(b.width, 170) - 4 - x, end - b.top - 8, 10]; out.push(bare);
     }
     return { out, bare };
   },
@@ -2501,6 +2503,7 @@ const Panel = {
     this.body.append(...all.flatMap(k => {
       const i = c.wid.indexOf(k), id = 'w-' + k;
       return [h('div', { class: 'opt' }, h('label', { for: id, class: 'grow' }, name[k]),
+        i >= 0 && Wid.live.has(k) && Wid.live.get(k).el._cut ? h('span', { class: 'cut' }, 'не влезает') : null,
         i > 0 ? h('button', { type: 'button', class: 'ic sm', title: 'Выше', 'aria-label': name[k] + ': выше', onclick: () => { const w = [...c.wid]; w.splice(i, 1); w.splice(i - 1, 0, k); set(w); } }, icon('lift', 14)) : null,
         h('input', { type: 'checkbox', role: 'switch', class: 'sws', id, checked: i >= 0, onchange: e => set(e.target.checked ? [...c.wid, k] : c.wid.filter(x => x !== k)) })),
       k === 'ny' && i >= 0 ? h('div', { class: 'line' }, h('input', { type: 'text', class: 'inp', maxlength: 40, placeholder: 'До Нового года', 'aria-label': 'Название отсчёта', value: c.wName, onchange: e => Cfg.set({ wName: e.target.value.trim() }) }),
@@ -2525,7 +2528,7 @@ const Panel = {
       this.pick('Правки', 'edits', [['chip', 'Кнопкой'], ['open', 'Сразу'], ['off', 'Скрыть']]), h('hr'),
       this.flag('Быстрое открытие чатов', 'fast'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
-      h('div', { class: 'opt' }, this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }), h('span', { class: 'ver' }, 'Версия 0.9.6')));
+      h('div', { class: 'opt' }, this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }), h('span', { class: 'ver' }, 'Версия 0.9.7')));
   },
 
   veil() {
@@ -2596,6 +2599,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; text-align: l
 .box { transform-origin: 0 100%; transition: opacity .16s, transform .2s cubic-bezier(.2,.7,.3,1); }
 @starting-style { .box:not([hidden]) { opacity: 0; transform: translateY(12px) scale(.97); } }
 .pop { animation: pop .14s cubic-bezier(.2,.7,.3,1); } @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+.cut { color: var(--tx2); margin-right: 8px; }
 .seg button, .lnk, nav button, .ic, .btn, .walls img, .themes i { transition: color .15s, background .15s, box-shadow .15s, filter .15s; } .dot { transition: box-shadow .12s, transform .12s; } .dot:hover { transform: scale(1.12); }
 .over .box, .over .pop, .over .toast { box-shadow: 0 0 0 1px var(--ln), 0 8px 28px rgba(0,0,0,.45); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
