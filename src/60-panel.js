@@ -54,6 +54,8 @@ const Panel = {
     if (on) { this.skin(); this.here = !!peerNow(); this.render(); this.box.focus({ preventScroll: true }); }
     else this.btn.focus({ preventScroll: true });
   },
+  // Открыть на нужной вкладке
+  show(tab, kind) { if (kind) { this.kind = kind; this.here = false; } if (!this.shown) { this.tab = tab; this.toggle(true); if (kind) { this.here = false; this.render(); } } else { this.tab = tab; this.render(); } },
   // Шапка с вкладками одна на всё время: черта под вкладкой переезжает, а не появляется заново
   render() {
     const T = [['log', 'Журнал'], ['wall', 'Фон'], ['look', 'Вид'], ['set', 'Настройки']];
@@ -193,7 +195,7 @@ const Panel = {
       if (old && old !== b.f) Files.del(old).catch(() => {});
     };
     const w = wallOf(cur);
-    if (!this.cat) this.cat = w ? w.c : 'city';
+    if (!this.cat) this.cat = w ? w.c : [11, 0, 1].includes(new Date().getMonth()) ? 'winter' : 'city';
     const file = h('input', { type: 'file', accept: 'image/*,video/mp4,video/webm', hidden: true, onchange: async () => {
       const f = file.files[0];
       file.value = '';
@@ -205,6 +207,7 @@ const Panel = {
     this.body.append(...[
       h('div', { class: 'line two' }, this.seg(WALL_CATS, this.cat, v => { this.cat = v; this.redo(); })),
       h('div', { class: 'walls' }, WALLS.filter(x => x.c === this.cat).map(x => h('button', { type: 'button', title: x.n, 'aria-label': x.n, 'aria-pressed': String(w === x), onclick: () => setBg({ k: 'wall', id: x.id }) }, h('img', { src: wallThumb(x), alt: '', decoding: 'sync' })))),
+      this.cat === 'winter' && !still.matches ? this.snow() : null,
       h('div', { class: 'line acts' }, h('button', { type: 'button', class: 'lnk', onclick: () => file.click() }, cur.k === 'file' ? 'Другой файл' : 'Свой файл'),
         h('button', { type: 'button', class: 'lnk', onclick: () => { this.link = !this.link; this.redo(); if (this.link) this.body.querySelector('input[type="url"]').focus(); } }, 'По ссылке'),
         cur.k ? h('button', { type: 'button', class: 'lnk', onclick: () => setBg({ k: '' }) }, this.one ? 'Как везде' : 'Убрать') : null, file),
@@ -229,16 +232,32 @@ const Panel = {
       this.pick('Аватарки', 'ava', [['', 'Круг'], ['soft', 'Мягкие'], ['square', 'Квадрат']]),
       this.pick('Ширина', 'width', [[0, 'Как в ВК'], [85, '85%'], [100, 'Вся']]),
       D.querySelector('.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]') || !c.garland ? this.flag('Гирлянда', 'garland') : null,
-      still.matches ? null : this.flag('Снег', 'snow'),
+      still.matches ? null : this.snow(),
+      ...this.wids(),
       this.range('Стикеры', 'stk', 30, 100, '%'),
       this.flag('Быстрые чаты в углу', 'fc'), this.flag('Звезда у админов бесед', 'adm'),
       this.fold('Свой CSS', 'css', () => h('textarea', { class: 'inp code', rows: 4, spellcheck: false, 'aria-label': 'Свой CSS', onchange: e => Cfg.set({ css: e.target.value }) }, c.css)),
       this.sure('Сбросить фон и вид', () => {
         const d = structuredClone(Cfg.def);
-        for (const k of ['del', 'mine', 'edits', 'keep', 'noRead', 'noType', 'readOf', 'typeOf', 'fast', 'tpl', 'tplOn', 'askCall', 'noPlayed', 'noStat', 'tags', 'tagOf', 'sort', 'veil', 'vName', 'vAva', 'vText', 'vList', 'vAtt', 'vPow', 'vHover', 'vKey']) d[k] = c[k];
+        for (const k of ['del', 'mine', 'edits', 'keep', 'noRead', 'noType', 'readOf', 'typeOf', 'fast', 'tpl', 'tplOn', 'askCall', 'noPlayed', 'noStat', 'tags', 'tagOf', 'sort', 'veil', 'vName', 'vAva', 'vText', 'vList', 'vAtt', 'vPow', 'vHover', 'vKey', 'wid', 'wNote', 'wName', 'wDate']) d[k] = c[k];
         for (const b of [c.bg, ...Object.values(c.chatBg)]) if (b.f) Files.del(b.f).catch(() => {});
         this.save(d);
       })].filter(Boolean));
+  },
+  snow() { return this.pick('Снег', 'snow', [['', 'Нет'], ['back', 'За страницей'], ['front', 'Поверх']]); },
+  wids() {
+    const c = Cfg.v, all = [...c.wid, ...Wid.kinds.map(x => x[0]).filter(k => !c.wid.includes(k))], name = Object.fromEntries(Wid.kinds);
+    const row = h('div', { class: 'opt' }, h('span', {}, 'Виджеты под меню'), h('button', { type: 'button', class: 'lnk', 'aria-expanded': String(!!this.f_wid), onclick: () => { this.f_wid = !this.f_wid; this.redo(); } }, this.f_wid ? 'Свернуть' : 'Настроить'));
+    if (!this.f_wid) return [row];
+    const set = w => { Cfg.set({ wid: w }); this.redo(); };
+    return [row, h('div', { class: 'sub' }, all.flatMap(k => {
+      const i = c.wid.indexOf(k), id = 'w-' + k;
+      return [h('div', { class: 'opt' }, h('label', { for: id, class: 'grow' }, name[k]),
+        i > 0 ? h('button', { type: 'button', class: 'ic sm', title: 'Выше', 'aria-label': name[k] + ': выше', onclick: () => { const w = [...c.wid]; w.splice(i, 1); w.splice(i - 1, 0, k); set(w); } }, icon('lift', 14)) : null,
+        h('input', { type: 'checkbox', role: 'switch', class: 'sws', id, checked: i >= 0, onchange: e => set(e.target.checked ? [...c.wid, k] : c.wid.filter(x => x !== k)) })),
+      k === 'ny' && i >= 0 ? h('div', { class: 'line' }, h('input', { type: 'text', class: 'inp', maxlength: 40, placeholder: 'До Нового года', 'aria-label': 'Название отсчёта', value: c.wName, onchange: e => Cfg.set({ wName: e.target.value.trim() }) }),
+        h('input', { type: 'date', class: 'inp', 'aria-label': 'Дата отсчёта', value: c.wDate, onchange: e => Cfg.set({ wDate: e.target.value }) })) : null];
+    }))];
   },
   // Большие картинки ужимаем до размеров экрана
   async shrink(f) {
@@ -294,7 +313,8 @@ const Panel = {
   range(n, k, a, b, u, std) {
     const raw = Cfg.v[k], none = std != null && raw === Cfg.def[k], say = h('output', {}, none ? 'как в ВК' : raw + u);
     const x = std != null ? h('button', { type: 'button', class: 'ic sm', title: 'Как в ВК', 'aria-label': n + ': как в ВК', css: { visibility: none ? 'hidden' : '' }, onclick: () => { Cfg.set({ [k]: Cfg.def[k] }); inp.value = std; say.textContent = 'как в ВК'; x.style.visibility = 'hidden'; } }, icon('x', 12)) : null;
-    const inp = h('input', { type: 'range', min: String(a), max: String(b), 'aria-label': n, oninput: () => { say.textContent = inp.value + u; if (x) x.style.visibility = ''; Cfg.set({ [k]: Number(inp.value) }); } });
+    let raf = 0;
+    const inp = h('input', { type: 'range', min: String(a), max: String(b), 'aria-label': n, oninput: () => { say.textContent = inp.value + u; if (x) x.style.visibility = ''; if (!raf) raf = requestAnimationFrame(() => { raf = 0; Cfg.set({ [k]: Number(inp.value) }); }); } });
     inp.value = none ? std : raw;
     return h('div', { class: 'opt sl' }, h('span', {}, n), inp, x, say);
   },
@@ -354,7 +374,7 @@ hr { height: 1px; margin: 6px 0; border: 0; background: var(--ln); }
 .ava { flex: none; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: var(--fl); color: var(--tx2); }
 details { margin-top: 6px; } summary { cursor: pointer; color: var(--tx2); }
 .empty { margin: 34px 0; text-align: center; color: var(--tx2); } .ver { color: var(--tx2); }
-.sub { margin: 0 0 4px 1px; padding-left: 12px; box-shadow: inset 1px 0 0 var(--ln); } .set { margin-left: auto; }
+.sub { margin: 0 0 4px 1px; padding-left: 12px; box-shadow: inset 1px 0 0 var(--ln); } .set { margin-left: auto; } .grow { flex: 1; cursor: pointer; } .sub input[type="date"] { flex: 0 0 138px; min-width: 0; padding-right: 4px; }
 .fold { margin: 0; } .fold summary { padding: 7px 0; } .fold summary:hover { color: var(--tx); }
 .walls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0; }
 .walls button { position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 4px; } .walls img { display: block; width: 100%; height: 100%; object-fit: cover; }

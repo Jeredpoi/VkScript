@@ -64,12 +64,12 @@ const Call = {
 const Veil = {
   rec: null,
   parts: {
-    vName: '.ConvoTitle__title, .ConvoTitle__author, .ConvoMessageHeader__authorLink, .ConvoMessage__authorName, .ConvoStack__authorLink, .ConvoStack__author, .ConvoListItem__author, .Reply__author, .ConvoPinnedMessage__authorLink, .ForwardedMessageNew__userName, .ForwardedMessage__link, .ServiceMessage__link, .ServiceMessage__highlight, .ConvoProfile__name, .ConvoProfileName__name, .ConvoProfileMembers__memberName, .FCConvoHeader__title, .FCThumb__title, .SearchResult__title, .SearchMessageResult__title, .SearchMessageResult__author, .SearchAllTab__importantUserName, .SearchConvoTab__importantUserName, .MentionSuggestion__name, .PeersList__rowItemTitle, .IncomingCallHeader__title, .vks-nm > span, .vks-who, .vks-top b, .vks-quote b, .lnk.chat, .names div, .pop .nm',
+    vName: '.ConvoTitle__title, .ConvoTitle__author, .ConvoMessageHeader__authorLink, .ConvoMessage__authorName, .ConvoStack__authorLink, .ConvoStack__author, .ConvoListItem__author, .Reply__author, .ConvoPinnedMessage__authorLink, .ForwardedMessageNew__userName, .ForwardedMessage__link, .ServiceMessage__link, .ServiceMessage__highlight, .ConvoProfile__name, .ConvoProfileName__name, .ConvoProfileMembers__memberName, .FCConvoHeader__title, .FCThumb__title, .SearchResult__title, .SearchMessageResult__title, .SearchMessageResult__author, .SearchAllTab__importantUserName, .SearchConvoTab__importantUserName, .MentionSuggestion__name, .PeersList__rowItemTitle, .IncomingCallHeader__title, .vks-nm > span, .vks-who, .vks-wr .vks-who, .vks-top b, .vks-quote b, .lnk.chat, .names div, .pop .nm',
     vText: '.MessageText, .ConvoPinnedMessage__text, .MultiplePinsItem__text, .Reply__content, .SearchMessageResult__text, .vks-text, .vks-quote span',
     vList: '.ConvoListItem__text, .ConvoListItem__message:not(:has(.ConvoListItem__text)), .vks-say',
     vAtt: 'article [class*="__attachments"], article [class*="__mediaAttachments"], article [class$="__sticker"], article [class*="__videoMessage"], .vks-atts',
   },
-  near: '.ConvoListItem, .vks-row, .ConvoHeader__info, .ConvoHistory__messageBlock, .ConvoPinnedMessage, .MultiplePinsItem, .SearchResult, .SearchMessageResult, .ConvoProfileMembers__member, .PeersList__rowItem, .FCThumb, .MentionSuggestion, .row',
+  near: '.ConvoListItem, .vks-row, .vks-wr, .ConvoHeader__info, .ConvoHistory__messageBlock, .ConvoPinnedMessage, .MultiplePinsItem, .SearchResult, .SearchMessageResult, .ConvoProfileMembers__member, .PeersList__rowItem, .FCThumb, .MentionSuggestion, .row',
   css() {
     const c = Cfg.v, P = this.parts, on = Object.keys(P).filter(k => c[k]), b = Math.max(3, Math.min(20, num(c.vPow) || 6)), out = [];
     if (!c.veil) return '';

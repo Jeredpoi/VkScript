@@ -33,6 +33,7 @@ const ICONS = {
   tpl: 'M5 5h14v11h-7l-4 3.500V16H5zM8.500 9h7M8.500 12h4.500',
   kind: 'M4 6h16M7 12h10M10 18h4',
   check: 'M4 6.500l1.500 1.500L8.500 5M4 15.500l1.500 1.500 3-3M12 7h8M12 16h8',
+  lift: 'M6 14.500l6-6 6 6',
   read: 'M3 12.500l4 4L15.500 8M11 15.500l1 1L20.500 8',
   sort: 'M8 5v14M4.5 15.5L8 19l3.5-3.5M16 19V5M12.5 8.5L16 5l3.5 3.5',
 };
@@ -99,7 +100,7 @@ const Cfg = {
     theme: '', accent: '', bg: { k: '' }, chatBg: {}, bgWhere: 'page', dim: 35, blur: 0, solid: 82, speed: 25,
     font: '', size: 0, radius: -1, bubIn: '', bubOut: '', ava: '', width: 0, garland: true, css: '',
     del: true, mine: false, edits: 'chip', keep: 30, noRead: false, noType: false, readOf: {}, typeOf: {}, fast: true, tags: {}, tagOf: {}, sort: '',
-    tpl: [], tplOn: true, askCall: true, noPlayed: false, noStat: true, adm: true, snow: false, fc: true, veil: false, stk: 100,
+    tpl: [], tplOn: true, askCall: true, noPlayed: false, noStat: true, adm: true, snow: '', wid: [], wNote: '', wName: '', wDate: '', fc: true, veil: false, stk: 100,
     vName: true, vAva: true, vText: false, vList: false, vAtt: false, vPow: 6, vHover: true, vKey: '',
   },
   v: null, subs: [],
@@ -111,6 +112,9 @@ const Cfg = {
     const obj = x => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
     for (const k of ['readOf', 'typeOf', 'tags', 'tagOf', 'chatBg']) v[k] = obj(v[k]);
     v.bg = obj(v.bg);
+    if (typeof v.snow !== 'string') v.snow = v.snow ? 'front' : '';
+    v.wid = Array.isArray(v.wid) ? [...new Set(v.wid)].filter(k => ['clock', 'cal', 'ny', 'wait', 'day', 'note'].includes(k)) : [];
+    for (const k of ['wNote', 'wName', 'wDate']) if (typeof v[k] !== 'string') v[k] = '';
     v.tpl = Array.isArray(v.tpl) ? v.tpl.filter(x => typeof x === 'string' && x) : [];
     // 0.1: рисованные фоны и часть тем убраны — ставим близкие
     const was = { aurora: 4038, sunset: 4119, deep: 1965, lava: 27753, forest: 4037, berry: 4331, fog: 50956, gold: 27753, snow: 14468, stars: 1610 };

@@ -63,7 +63,7 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     ok(tag + ': поиск по автору', (await p.$$('.row')).length === 4);
     await p.fill('.bar .inp', ''); await p.click('text=Изменённые'); await p.waitForTimeout(500);
     ok(tag + ': журнал изменённых', (await p.$$('.row')).length === 1);
-    await p.click('nav >> text=Вид'); await p.click('button:text-is("Синяя")'); await p.click('nav >> text=Фон'); await p.click('button[aria-label="Ночной Токио"]'); await p.waitForFunction(() => { const v = document.querySelector('.vks-bg video'); return v && v.readyState > 1; });
+    await p.click('nav >> text=Вид'); await p.click('button:text-is("Синяя")'); await p.click('nav >> text=Фон'); await p.click('.seg >> text=Город'); await p.click('button[aria-label="Ночной Токио"]'); await p.waitForFunction(() => { const v = document.querySelector('.vks-bg video'); return v && v.readyState > 1; });
     await p.waitForTimeout(500);
     ok(tag + ': тема применилась', await p.evaluate(() => getComputedStyle(document.body).getPropertyValue('--vkui--color_text_primary').trim() === '#e2e6ec'));
     await p.screenshot({ path: `${OUT}/${tag}-3.png` });
@@ -116,6 +116,14 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await hit('messages.send', { peer_id: P, message: 'x' }); await p.waitForTimeout(300); q.push(await p.evaluate(() => (window.acts || []).join())); push([10006, P, 10, 0]); await p.waitForTimeout(400); q.push((await held())[0]);
     ok(tag + ': ответил — отмечено прочитанным', q[0] === 1 && q[1] === 1 && q[2] === 'mark_read,201,mark_read,' + P && !q[3], q); await p.evaluate(() => { delete window.acts; });
     await p.click('.ConvoHeader__info', { button: 'right' }); await p.click('.menu >> text=Нечиталка'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    // виджеты: порядок, отсчёт, заметка, переход в журнал, переживают обновление
+    await p.click('nav >> text=Вид'); await p.click('.opt:has-text("Виджеты") .lnk'); for (const n of ['Часы', 'Календарь', 'Отсчёт', 'Ждут ответа', 'Журнал за сегодня', 'Заметка']) await p.click(`.sub .opt:has-text("${n}") .sws`);
+    await p.click('.sub .opt:has-text("Календарь") [title="Выше"]'); await p.waitForTimeout(500); await p.fill('.vks-w textarea', 'купить ёлку'); await p.waitForTimeout(800);
+    q = await p.evaluate(() => { const w = [...document.querySelectorAll('.vks-w')]; return [w.length, w[0].className.includes('cal'), w[1].querySelector('b').textContent, w[2].textContent, document.querySelectorAll('.vks-wr .vks-who').length, JSON.parse(localStorage['vks.cfg']).wNote, w.every(e => e.style.display === 'none' || e.getBoundingClientRect().bottom <= innerHeight - 47)]; });
+    ok(tag + ': виджеты на месте', q[0] === 6 && q[1] && /^\d\d:\d\d$/.test(q[2]) && /Нов/.test(q[3]) && q[4] > 0 && q[5] === 'купить ёлку' && q[6], q); await p.screenshot({ path: `${OUT}/${tag}-19.png` });
+    await p.fill('.sub [aria-label="Название отсчёта"]', 'Отпуск'); await p.fill('.sub [aria-label="Дата отсчёта"]', '2099-01-01'); await p.press('.sub [aria-label="Дата отсчёта"]', 'Tab'); await p.waitForTimeout(200); q = await p.textContent('.vks-cnt'); ok(tag + ': своя дата отсчёта', /^Отпуск\d+ (день|дня|дней)$/.test(q), q);
+    await p.$eval('.vks-wr >> text=Удалили', e => e.closest('button').click()); await p.waitForTimeout(400); q = await p.evaluate(() => { const r = document.querySelector('#vks-panel').shadowRoot; return [r.querySelector('nav [aria-selected="true"]').textContent, r.querySelectorAll('.list .row').length]; }); ok(tag + ': виджет открывает журнал', q[0] === 'Журнал' && q[1] > 0, q);
+    await p.click('nav >> text=Вид'); for (const n of ['Часы', 'Календарь', 'Отсчёт', 'Ждут ответа', 'Журнал за сегодня', 'Заметка']) await p.click(`.sub .opt:has-text("${n}") .sws`); ok(tag + ': виджеты убраны', !(await p.$('.vks-wid'))); await p.click('.opt:has-text("Виджеты") .lnk'); await p.click('nav >> text=Настройки');
     // размытие: по частям, сила, своё сочетание
     const bl = (s, r) => p.evaluate(([s, r]) => { const e = (r ? document.querySelector('#vks-panel').shadowRoot : document).querySelector(s), c = getComputedStyle(e); return c.filter === 'none' ? 0 : parseFloat(c.filter.slice(5)); }, [s, r]); await p.mouse.move(1000, 4);
     await p.click('.opt:has-text("Размыть личное") .set'); await p.click('.opt:has-text("Текст сообщений")'); await p.click('.sub .opt:has-text("Имена")');
@@ -192,10 +200,10 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.evaluate(() => calls.callPeer(201, 'profile', true)); await p.click('.pop >> text=Позвонить с видео'); q = await p.evaluate(() => window.called); ok(tag + ': звонок после согласия', q && q.length === 1 && q[0].join() === '201,profile,true', q); await p.waitForTimeout(200);
     // админы, начало чата, снег, размытие, голосовые
     await p.evaluate(P => { const c = vkState.convos.get(P); c.ownerId = 201; c.members = { adminIds: new Set([202]) }; }, P); await p.keyboard.press('Alt+KeyV'); await p.click('nav >> text=Вид');
-    await p.click('.opt:has-text("Снег")'); await p.click('nav >> text=Настройки'); await p.click('.opt:has-text("Размыть")'); await p.click('nav >> text=Вид'); await p.waitForTimeout(1100);
+    await p.click('.opt:has-text("Снег") >> text=Поверх'); await p.click('nav >> text=Настройки'); await p.click('.opt:has-text("Размыть")'); await p.click('nav >> text=Вид'); await p.waitForTimeout(1100);
     q = await p.evaluate(() => [!!document.querySelector('.vks-snow'), getComputedStyle(document.querySelector('.ConvoTitle__title')).filter, [...new Set([...document.querySelectorAll('[data-vks-adm]')].map(e => e.textContent))].sort().join()]);
     ok(tag + ': снег, размытие', q[0] && /^blur\(4\.8/.test(q[1]), q); ok(tag + ': звезда у создателя и админа', q[2].split(',').length === 2, q[2]); await p.screenshot({ path: `${OUT}/${tag}-15.png` });
-    await p.click('.opt:has-text("Снег")'); await p.click('nav >> text=Настройки'); await p.click('.opt:has-text("Размыть")'); await p.click('nav >> text=Вид'); await p.waitForTimeout(1000); ok(tag + ': снег убран', !(await p.$('.vks-snow')));
+    await p.click('.opt:has-text("Снег") >> text=Нет'); await p.click('nav >> text=Настройки'); await p.click('.opt:has-text("Размыть")'); await p.click('nav >> text=Вид'); await p.waitForTimeout(1000); ok(tag + ': снег убран', !(await p.$('.vks-snow')));
     await p.click('nav >> text=Настройки'); await p.click('.opt:has-text("голосовые")'); const n0 = sent.length;
     await p.evaluate(() => fetch('https://api.vk.com/method/messages.markAsPlayed', { method: 'POST', body: new URLSearchParams({ peer_id: 201, cmid: 1 }) })); ok(tag + ': прослушивание не отправлено', !sent.slice(n0).some(x => x[0] === 'messages.markAsPlayed'), sent.slice(n0));
     await p.click('.opt:has-text("голосовые")'); await p.keyboard.press('Alt+KeyV');
@@ -260,7 +268,7 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.keyboard.press('Alt+KeyV'); await p.waitForTimeout(900);
     q = await p.evaluate(() => { const c = s => getComputedStyle(document.querySelector(s)).backgroundColor; return [c('.side_bar_inner'), c('.VKCOMMessenger__reforgedRoot')]; });
     ok(tag + ': меню слева на той же подложке', q[0] === q[1] && !/, 0\)|transparent/.test(q[0]), q); await p.screenshot({ path: `${OUT}/${tag}-12.png` });
-    ok(tag + ': фон идёт медленно', (await p.$eval('.vks-bg video', v => v.playbackRate)) === .25);
+    q = await p.$$eval('.vks-fr canvas', a => [a.length, a.some(c => c.width > 0 && getComputedStyle(c).opacity > 0)]).catch(() => []); ok(tag + ': кадры фона перетекают', q[0] === 5 && q[1], q); ok(tag + ': фон идёт медленно', (await p.$eval('.vks-bg video', v => v.playbackRate)) === .25);
     ok(tag + ': без ошибок', !errs.length, errs);
     await ctx.close();
   }));

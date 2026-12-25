@@ -1,13 +1,14 @@
 // ───── запуск ─────
 Log.start();
 Net.hook();
-sheet(D, CHAT_CSS + BG_CSS + LIST_CSS + TOGGLE_CSS);
+sheet(D, CHAT_CSS + BG_CSS + LIST_CSS + WID_CSS + TOGGLE_CSS);
 Look.start();
 Chat.start();
 Tags.start();
 Call.start();
 Veil.start();
 Snow.start();
+Wid.start();
 List.start();
 (function who(n) {
   const id = num(W.vk && W.vk.id);

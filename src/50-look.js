@@ -10,8 +10,8 @@ const THEMES = [
   { id: 'ember', n: 'Тёплая', c: ['#181412', '#211c19', '#322a26', '#ebe4df', '#a89b92', '#cf9a72'] },
   { id: 'plum', n: 'Сливовая', c: ['#161318', '#1f1b22', '#2e2833', '#e8e3ea', '#a097a6', '#b094c4'] },
 ];
-const WALL_CATS = [['city', 'Город'], ['sky', 'Небо'], ['cars', 'Машины'], ['calm', 'Спокойные']];
-const PHOTOS = 'https://cdn.jsdelivr.net/gh/Jeredpoi/VkScript@ee37229407d349e60a57e624cdc32a4f05933fb5/walls/';
+const WALL_CATS = [['winter', 'Зима'], ['city', 'Город'], ['sky', 'Небо'], ['cars', 'Машины'], ['calm', 'Спокойные']];
+const PHOTOS = 'https://cdn.jsdelivr.net/gh/Jeredpoi/VkScript@56b48e09f93522abc71ae4bcca2b172831f719ac/walls/';
 const wallOf = b => b.k === 'wall' && WALLS.find(w => w.id === b.id) || null;
 const wallSrc = w => (w.k === 'p' ? `${PHOTOS}${w.id}.mp4` : `https://assets.mixkit.co/videos/${w.id}/${w.id}-720.mp4`);
 const wallThumb = w => 'data:image/webp;base64,' + w.t;
@@ -141,6 +141,9 @@ const Look = {
         .MEAppConfig, .MEConfig { --vkui--color_text_tertiary: var(--vkui--color_text_secondary) !important; }
         .MEAppConfig { --convoHistoryBackgroundColor: ${mix('var(--vks-base)', 'transparent', 80)} !important; --composerBackgroundColor: ${mix('var(--vks-base)', 'transparent', Math.max(a, 80))} !important; }`);
     }
+    // снег за страницей: без фона её сплошная заливка его бы закрыла
+    if (c.snow === 'back' && !(on && !chat)) out.push(`html { background: var(--vkui--color_background_page, #0a0a0a) !important; } body, #page_wrap, #page_layout, #page_body { background: transparent !important; }`);
+    if (on && !chat) out.push(`.vks-wid { background: var(--vks-block); box-shadow: 0 0 0 6px var(--vks-block); border-radius: 6px; padding: 4px 0; }`);
     if (c.css) out.push(c.css);
     return out.join('\n');
   },
@@ -156,8 +159,10 @@ const Look = {
       const box = l.firstChild;
       const w = wallOf(b);
       if (w) {
-        // пока видео грузится, под ним размытое превью
-        box.append(h('img', { class: 'vks-low', src: wallThumb(w), alt: '' }), this.video(wallSrc(w), w.k === 'p'));
+        // пока видео грузится, под ним его первый кадр с прошлого раза, а в самый первый раз — размытое превью
+        const low = h('img', { class: 'vks-low', src: wallThumb(w), alt: '' });
+        box.append(low, this.video(wallSrc(w), w.k === 'p', 'first' + w.id));
+        Files.get('first' + w.id).then(f => f && createImageBitmap(f)).then(bm => { if (!bm || !low.isConnected) return; const c = h('canvas', { class: 'vks-low vks-1st', width: bm.width, height: bm.height }); c.getContext('2d').drawImage(bm, 0, 0); low.replaceWith(c); }).catch(() => {});
       } else if (b.k === 'url' && safeUrl(b.u)) {
         box.append(/\.(mp4|webm)(\?|$)/i.test(b.u) ? this.video(b.u) : h('img', { src: b.u, alt: '', referrerpolicy: 'no-referrer', onerror: () => Panel.toast('Картинка по ссылке не открылась — загрузи её файлом') }));
       } else if (b.k === 'file') {
@@ -177,7 +182,10 @@ const Look = {
     }
     this.layer.style.setProperty('--dim', Cfg.v.dim / 100);
     const vd = this.layer.querySelector('video');
-    if (!(vd && vd._cv && 'filter' in vd._cv.getContext('2d'))) this.layer.style.setProperty('--blur', Cfg.v.blur ? `blur(${Cfg.v.blur}px)` : 'none');
+    // кадры на холсте уже размыты; ползунок двигают — перерисовываем тот, что на виду, даже если видео стоит
+    const F = vd && vd._fade;
+    if (F && F.n && F.blur !== Cfg.v.blur) { F.blur = Cfg.v.blur; for (const c of F.cv) this.draw(vd, c); }
+    if (!(vd && this.cf() && (vd._cv || F && F.n))) this.layer.style.setProperty('--blur', Cfg.v.blur ? `blur(${Cfg.v.blur}px)` : 'none');
     this.layer.style.setProperty('--out', -Cfg.v.blur * 2 + 'px');
     this.fit(); this.fx(); this.bake();
   },
@@ -195,43 +203,54 @@ const Look = {
     const low = box.querySelector('.vks-low'); if (low) low.remove();
   },
   // still — один кадр: крутить нечего
-  video(src, still) {
-    const v = h('video', { src, loop: !still, playsInline: true, preload: 'auto', onerror: () => { v.remove(); Panel.toast('Фон не загрузился'); } });
+  video(src, still, keep) {
+    const v = h('video', { ...(keep ? { crossorigin: 'anonymous' } : {}), src, loop: !still, playsInline: true, preload: 'auto', onerror: () => { v.remove(); Panel.toast('Фон не загрузился'); } });
     v.muted = true;
     // превью под видео больше не нужно: его размытие считалось бы на каждый кадр
     v.addEventListener('playing', () => setTimeout(() => { const l = v.parentNode && v.parentNode.querySelector('.vks-low'); if (l) l.remove(); }, 300), { once: true });
+    if (keep) v.addEventListener('loadeddata', async () => {
+      if (await Files.get(keep).catch(() => 1)) return;
+      const c = h('canvas', { width: Math.min(1280, v.videoWidth), height: Math.round(Math.min(1280, v.videoWidth) * v.videoHeight / v.videoWidth) });
+      try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); c.toBlob(b => { if (b) Files.put(keep, b).catch(() => {}); }, 'image/webp', .85); } catch {}
+    }, { once: true });
     v._still = still;
     if (still) v.addEventListener('loadeddata', () => this.bake(), { once: true });
     return v;
   },
   avg(bm) { const g = h('canvas', { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data].slice(0, 3).map(x => x.toString(16).padStart(2, '0')).join(''); },
-  // Медленное видео само по себе дёргается: плавно переводим один кадр в другой на холсте
+  // Медленное видео — это 6–8 кадров в секунду. Каждый кадр кладём на свой холст, и он плавно проступает поверх прежних.
+  // Прозрачность ведёт сам браузер с частотой экрана, поэтому движение не дёргается, даже когда страница занята
   smooth(v) {
-    if (v._cv || !v.requestVideoFrameCallback) return;
-    const cv = v._cv = h('canvas'), g = cv.getContext('2d'), bufs = [h('canvas'), h('canvas')];
-    let n = 0, at = 0, gap = 100, drawn = 0;
-    const frame = now => {
-      if (!v.isConnected) return;
-      if (!cv.width) for (const x of [cv, ...bufs]) { const k = Math.min(1, 1280 / v.videoWidth) * (Cfg.v.blur > 6 ? .4 : 1); x.width = Math.round(v.videoWidth * k); x.height = Math.round(v.videoHeight * k); }
-      bufs.reverse();
-      // размываем кадр видео один раз на холсте, а не весь экран на каждый кадр страницы
-      const c = bufs[1].getContext('2d'), b = v.parentNode;
-      if ('filter' in c) { c.filter = Cfg.v.blur ? `blur(${Cfg.v.blur / Math.max(b.clientWidth / cv.width, b.clientHeight / cv.height)}px)` : 'none'; this.layer && this.layer.style.setProperty('--blur', 'none'); }
-      c.drawImage(v, 0, 0, cv.width, cv.height);
-      if (!n++) { bufs[0].getContext('2d').drawImage(v, 0, 0, cv.width, cv.height); v.after(cv); requestAnimationFrame(draw); }
-      else if (now - at < 2000) gap += (now - at - gap) * .3;
-      at = now;
+    if (v._fade || !v.requestVideoFrameCallback) return;
+    const F = v._fade = { n: 0, cv: Array.from({ length: 4 }, () => h('canvas')), tail: h('canvas'), top: null };
+    F.box = h('div', { class: 'vks-fr' }, F.cv, F.tail);
+    let at = 0, gap = 1000 / 25 / (v.playbackRate || 1), pos = 0;
+    const show = (c, from, to, duration) => { if (c._a) c._a.cancel(); c._a = c.animate([{ opacity: from }, { opacity: to }], { duration, easing: 'linear', fill: 'both' }); };
+    const frame = (now, meta) => {
+      if (!v.isConnected || v._fade !== F) return;
       v.requestVideoFrameCallback(frame);
-    };
-    const draw = now => {
-      if (!v.isConnected) return;
-      requestAnimationFrame(draw);
-      if (now - drawn < 47 || v.paused || !cv.width) return;
-      drawn = now;
-      g.globalAlpha = 1; g.drawImage(bufs[0], 0, 0);
-      g.globalAlpha = Math.max(0, Math.min(1, (now - at) / gap)); g.drawImage(bufs[1], 0, 0);
+      const t = meta.mediaTime;
+      // видео пошло сначала: последний кадр тает поверх, и стыка не видно
+      if (F.top && t < pos - .5) { F.tail.width = F.top.width; F.tail.height = F.top.height; F.tail.getContext('2d').drawImage(F.top, 0, 0); show(F.tail, 1, 0, 1600); }
+      pos = t;
+      const d = now - at; at = now;
+      if (F.n && d < 1500) gap += (d - gap) * .25;
+      const c = F.top = F.cv[F.n % 4];
+      this.draw(v, c);
+      c.style.zIndex = ++F.n;
+      if (F.n === 1) { v.after(F.box); this.layer && this.layer.style.setProperty('--blur', this.cf() ? 'none' : `blur(${Cfg.v.blur}px)`); }
+      show(c, F.n === 1 ? 1 : 0, 1, F.n === 1 ? 1 : Math.min(1500, gap * 2));
     };
     v.requestVideoFrameCallback(frame);
+  },
+  plainV(v) { if (!v._fade) return; const b = v._fade.box; v._fade = null; b.remove(); },
+  cf: () => 'filter' in CanvasRenderingContext2D.prototype,
+  // Кадр сразу кладём размытым: размывать весь экран на каждый кадр страницы дорого
+  draw(v, c) {
+    const b = Cfg.v.blur, k = Math.min(1, 1280 / v.videoWidth) * (b > 6 ? .4 : 1), w = Math.round(v.videoWidth * k), y = Math.round(v.videoHeight * k), box = this.layer && this.layer.firstChild, g = c.getContext('2d');
+    if (c.width !== w || c.height !== y) { c.width = w; c.height = y; }
+    if (this.cf()) g.filter = b && box ? `blur(${b / Math.max(box.clientWidth / w, box.clientHeight / y)}px)` : 'none';
+    g.drawImage(v, 0, 0, w, y);
   },
   // soft — старый фон остаётся снизу, пока новый проявляется
   drop(soft) {
@@ -253,16 +272,20 @@ const Look = {
     const v = this.layer && this.layer.querySelector('video');
     if (!v || v._still) return;
     const s = Cfg.v.speed / 100;
-    if (s) v.playbackRate = v.defaultPlaybackRate = Math.max(.0625, s);
-    if (s && (s < .7 || Cfg.v.blur)) this.smooth(v);
+    // скорость меняем, только когда она другая: лишняя запись сбивает воспроизведение
+    const r = Math.max(.0625, s);
+    if (s && v.playbackRate !== r) { clearTimeout(this.rt); const set = () => { v.playbackRate = v.defaultPlaybackRate = r; }; v.paused ? set() : (this.rt = setTimeout(set, 120)); }
+    if (s && (s < 1 || Cfg.v.blur)) this.smooth(v); else if (s) this.plainV(v);
     s && !still.matches && !D.hidden ? v.play().catch(() => {}) : v.pause();
   },
 };
 const BG_CSS = `
 .vks-bg { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: -1; overflow: hidden; pointer-events: none; }
 .vks-bgi { position: absolute; inset: var(--out, 0px); filter: var(--blur, none); }
-.vks-snow { position: fixed; inset: 0; z-index: 2147482000; pointer-events: none; }
+.vks-snow { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; } .vks-snow.front { z-index: 2147482000; }
 .vks-dim { position: absolute; inset: 0; background: rgba(0,0,0,var(--dim, 0)); }
 .vks-bgi > img, .vks-bgi > video, .vks-bgi > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .vks-bgi > .vks-low { inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); filter: blur(24px); }
+.vks-bgi > .vks-1st { inset: 0; width: 100%; height: 100%; filter: none; }
+.vks-fr { position: absolute; inset: 0; isolation: isolate; } .vks-fr canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; } .vks-fr canvas:last-child { z-index: 2147483647; }
 `;

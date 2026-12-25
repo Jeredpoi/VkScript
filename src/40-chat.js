@@ -24,7 +24,8 @@ const View = {
       const link = kids => (u ? h('a', { href: u, target: '_blank', rel: 'noopener noreferrer', class: 'vks-att' }, kids) : h('span', { class: 'vks-att' }, kids));
       if (s) {
         const box = link([h('img', { src: s, alt: w, loading: 'lazy', class: a.k === 'sticker' || a.k === 'graffiti' ? 'vks-st' : 'vks-img',
-          onerror() { box.classList.add('vks-txt'); this.replaceWith(w); } }), a.k === 'video' ? h('i', { class: 'vks-play' }) : null]);
+          // превью не открылось — обычная плашка со словом и названием, без кнопки поверх
+          onerror() { box.classList.remove('vks-pic'); box.classList.add('vks-txt'); box.replaceChildren(h('b', {}, w), a.n ? ' ' + a.n : ''); } }), a.k === 'video' ? h('i', { class: 'vks-play' }) : null]);
         box.classList.add('vks-pic');
         return box;
       }
