@@ -11,7 +11,7 @@ const THEMES = [
   { id: 'plum', n: 'Сливовая', c: ['#161318', '#1f1b22', '#2e2833', '#e8e3ea', '#a097a6', '#b094c4'] },
 ];
 const WALL_CATS = [['winter', 'Зима'], ['city', 'Город'], ['sky', 'Небо'], ['cars', 'Машины'], ['calm', 'Спокойные']];
-const PHOTOS = 'https://cdn.jsdelivr.net/gh/Jeredpoi/VkScript@56b48e09f93522abc71ae4bcca2b172831f719ac/walls/';
+const PHOTOS = 'https://cdn.jsdelivr.net/gh/Jeredpoi/VkScript@386455e01a0544aba798c253c8635b135dd4a24f/walls/';
 const wallOf = b => b.k === 'wall' && WALLS.find(w => w.id === b.id) || null;
 const wallSrc = w => (w.k === 'p' ? `${PHOTOS}${w.id}.mp4` : `https://assets.mixkit.co/videos/${w.id}/${w.id}-720.mp4`);
 const wallThumb = w => 'data:image/webp;base64,' + w.t;
@@ -42,7 +42,7 @@ const Look = {
     this.apply();
     Cfg.subs.push(() => this.apply());
     // ВК меняет адрес без перезагрузки, а блок переписки появляется позже
-    setInterval(() => { if (this.path !== location.href) { this.path = location.href; this.apply(); } else if (this.where() === 'chat') this.fit(); }, 400);
+    setInterval(() => { if (this.path !== location.href) { this.path = location.href; this.apply(); } else this.fit(); }, 400);
     D.addEventListener('visibilitychange', () => this.fx());
     W.addEventListener('resize', () => { this.fit(); this.bake(); });
     still.addEventListener('change', () => this.fx());
@@ -114,8 +114,10 @@ const Look = {
     }
     if (c.width) {
       const w = c.width >= 100 ? '100vw' : `max(960px, ${c.width}vw)`;
+      // у новой вёрстки ВК ширину колонок считает он сам из своей переменной, старой задаём обе
       out.push(`body.body_im #page_layout, body.body_im #page_header { width: ${w} !important; max-width: 100% !important; box-sizing: border-box; }
-        body.body_im #page_body { width: calc(min(${w}, 100vw) - 30px - 149px - 32px) !important; }`);
+        body.body_im #layout_wrapper_root { --spa-layout-width: min(${w}, 100vw) !important; }
+        body.body_im .side_bar ~ #page_body { width: calc(min(${w}, 100vw) - 30px - 149px - 32px) !important; }`);
     }
     const G = '.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]';
     out.push(`${G} { transition: opacity .7s, transform .7s; } @starting-style { ${G} { opacity: 0; transform: translateY(-24px); } }`);
@@ -133,7 +135,6 @@ const Look = {
         #page_header_cont, #page_header { background-color: transparent !important; } #page_header_cont { background-color: var(--vks-block) !important; }
         body, .MEAppConfig, .VKCOMMessenger__integrationRoot { --vkui--color_background_content: ${block} !important; --vkui--color_background: transparent !important; --vkui--color_background_page: transparent !important; }
         .VKCOMMessenger__reforgedRoot { background: ${block} !important; }
-        #side_bar_inner, .side_bar_inner { background: ${block}; box-shadow: 0 0 0 6px ${block}; border-radius: 6px; margin-top: calc(var(--header-height, 48px) + 21px); padding-top: 2px; }
         body .FCApp, body .FCApp .MEAppConfig, body .FCPanel, body .FCWindow { --vkui--color_background_content: var(--vks-base) !important; }
         .MEApp, .MEApp__aside, .ConvoList, .ConvoList__headerContent, .ConvoList__top, .ConvoList__item, .ConvoList__footer, .ConvoHeader { background-color: transparent !important; }`}
         ${chat ? `.VKCOMMessenger__reforgedRoot, .MEApp { background: transparent !important; } .MEApp__mainPanel { background: var(--vks-base) !important; }
@@ -143,7 +144,6 @@ const Look = {
     }
     // снег за страницей: без фона её сплошная заливка его бы закрыла
     if (c.snow === 'back' && !(on && !chat)) out.push(`html { background: var(--vkui--color_background_page, #0a0a0a) !important; } body, #page_wrap, #page_layout, #page_body { background: transparent !important; }`);
-    if (on && !chat) out.push(`.vks-wid { background: var(--vks-block); box-shadow: 0 0 0 6px var(--vks-block); border-radius: 6px; padding: 4px 0; }`);
     if (c.css) out.push(c.css);
     return out.join('\n');
   },
@@ -155,16 +155,18 @@ const Look = {
     if (this.key !== key || !this.layer || !this.layer.isConnected) {
       this.drop(true);
       this.key = key;
-      const l = this.layer = h('div', { class: 'vks-bg', 'aria-hidden': 'true' }, h('div', { class: 'vks-bgi' }), h('div', { class: 'vks-dim' }));
+      const l = this.layer = h('div', { class: 'vks-bg', 'aria-hidden': 'true' }, h('div', { class: 'vks-bgi' }), h('div', { class: 'vks-soft' }, h('canvas')), h('div', { class: 'vks-dim' }), h('div', { class: 'vks-shade' }), h('div', { class: 'vks-bare' }));
+      this.lum = 0;
       const box = l.firstChild;
       const w = wallOf(b);
       if (w) {
         // пока видео грузится, под ним его первый кадр с прошлого раза, а в самый первый раз — размытое превью
-        const low = h('img', { class: 'vks-low', src: wallThumb(w), alt: '' });
+        const low = h('img', { class: 'vks-low', alt: '', onload: () => this.soft(low) });
+        low.src = wallThumb(w);
         box.append(low, this.video(wallSrc(w), w.k === 'p', 'first' + w.id));
         Files.get('first' + w.id).then(f => f && createImageBitmap(f)).then(bm => { if (!bm || !low.isConnected) return; const c = h('canvas', { class: 'vks-low vks-1st', width: bm.width, height: bm.height }); c.getContext('2d').drawImage(bm, 0, 0); low.replaceWith(c); }).catch(() => {});
       } else if (b.k === 'url' && safeUrl(b.u)) {
-        box.append(/\.(mp4|webm)(\?|$)/i.test(b.u) ? this.video(b.u) : h('img', { src: b.u, alt: '', referrerpolicy: 'no-referrer', onerror: () => Panel.toast('Картинка по ссылке не открылась — загрузи её файлом') }));
+        box.append(/\.(mp4|webm)(\?|$)/i.test(b.u) ? this.video(b.u) : h('img', { src: b.u, alt: '', referrerpolicy: 'no-referrer', onload: e => this.soft(e.target), onerror: () => Panel.toast('Картинка по ссылке не открылась — загрузи её файлом') }));
       } else if (b.k === 'file') {
         const f = await Files.get(b.f).catch(() => null);
         if (this.key !== key || this.layer !== l) return;
@@ -173,7 +175,7 @@ const Look = {
           // на холст: так картинку не заденут ограничения страницы на источники
           const bm = await createImageBitmap(f).catch(() => null);
           if (this.key !== key || this.layer !== l) return;
-          if (bm) { const cv = h('canvas', { class: 'vks-pict' }); cv.width = bm.width; cv.height = bm.height; cv.getContext('2d').drawImage(bm, 0, 0); box.append(cv); this.tint = this.avg(bm); Panel.skin(); }
+          if (bm) { const cv = h('canvas', { class: 'vks-pict' }); cv.width = bm.width; cv.height = bm.height; cv.getContext('2d').drawImage(bm, 0, 0); box.append(cv); this.soft(cv, l); this.tint = this.avg(bm); Panel.skin(); }
         }
       }
       if (this.layer !== l) return;
@@ -187,7 +189,7 @@ const Look = {
     if (F && F.n && F.blur !== Cfg.v.blur) { F.blur = Cfg.v.blur; for (const c of F.cv) this.draw(vd, c); }
     if (!(vd && this.cf() && (vd._cv || F && F.n))) this.layer.style.setProperty('--blur', Cfg.v.blur ? `blur(${Cfg.v.blur}px)` : 'none');
     this.layer.style.setProperty('--out', -Cfg.v.blur * 2 + 'px');
-    this.fit(); this.fx(); this.bake();
+    this.fit(); this.fx(); this.bake(); this.shade();
   },
   // Фото стоит на месте: кладём его на холст уже размытым. Иначе браузер размывает его заново на каждый кадр прокрутки
   bake() {
@@ -213,6 +215,14 @@ const Look = {
       const c = h('canvas', { width: Math.min(1280, v.videoWidth), height: Math.round(Math.min(1280, v.videoWidth) * v.videoHeight / v.videoWidth) });
       try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); c.toBlob(b => { if (b) Files.put(keep, b).catch(() => {}); }, 'image/webp', .85); } catch {}
     }, { once: true });
+    v.addEventListener('loadeddata', () => this.soft(v), { once: true });
+    // мягкий фон под текстом: новый кадр подмешиваем в тот же холст, переходы на весь экран тут не нужны
+    if (!still) { const t = setInterval(() => {
+      const l = this.layer;
+      if (!l || !l.contains(v)) { if (v._was) clearInterval(t); return; }
+      v._was = 1;
+      if (Cfg.v.clear && !D.hidden && !v.paused && v.readyState > 1) this.small(v, l.children[1].firstChild, .2);
+    }, 140); v.addEventListener('error', () => clearInterval(t)); }
     v._still = still;
     if (still) v.addEventListener('loadeddata', () => this.bake(), { once: true });
     return v;
@@ -231,6 +241,7 @@ const Look = {
       v.requestVideoFrameCallback(frame);
       const t = meta.mediaTime;
       // видео пошло сначала: последний кадр тает поверх, и стыка не видно
+      // видео пошло сначала: последний кадр тает поверх, и стыка не видно
       if (F.top && t < pos - .5) { F.tail.width = F.top.width; F.tail.height = F.top.height; F.tail.getContext('2d').drawImage(F.top, 0, 0); show(F.tail, 1, 0, 1600); }
       pos = t;
       const d = now - at; at = now;
@@ -243,7 +254,57 @@ const Look = {
     };
     v.requestVideoFrameCallback(frame);
   },
-  plainV(v) { if (!v._fade) return; const b = v._fade.box; v._fade = null; b.remove(); },
+  plainV(v) { if (!v._fade) return; const f = v._fade; v._fade = null; f.box.remove(); },
+  // Чёткий текст: под блоками ВК лежит тот же фон, но мягкий — мелкие детали не спорят с буквами.
+  // Холст маленький, поэтому это почти ничего не стоит, в отличие от backdrop-filter
+  small(src, c, mix = 1) {
+    const w = src.videoWidth || src.naturalWidth || src.width, y = src.videoHeight || src.naturalHeight || src.height, g = c.getContext('2d');
+    if (!w || !y) return;
+    const W1 = 320, H1 = Math.max(1, Math.round(W1 * y / w));
+    if (c.width !== W1 || c.height !== H1) { c.width = W1; c.height = H1; }
+    if (this.cf()) g.filter = `blur(${Math.max(2, W1 * 16 / innerWidth)}px)`;
+    g.globalAlpha = mix;
+    // с запасом по краям, иначе размытие уводит их в прозрачность
+    g.drawImage(src, -12, -12 * H1 / W1, W1 + 24, H1 + 24 * H1 / W1);
+  },
+  soft(src, l = this.layer) {
+    if (!l || l !== this.layer) return;
+    const c = l.children[1].firstChild;
+    this.small(src, c);
+    // яркость самых светлых мест: по ней решаем, насколько притемнить под текстом
+    try {
+      const g = h('canvas', { width: 32, height: 18 }).getContext('2d', { willReadFrequently: true });
+      g.drawImage(src, 0, 0, 32, 18);
+      const d = g.getImageData(0, 0, 32, 18).data, a = [];
+      for (let i = 0; i < d.length; i += 4) a.push(d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11);
+      a.sort((x, y) => x - y); this.lum = [a[Math.floor(a.length * .08)], a[Math.floor(a.length * .93)]];
+    } catch { this.lum = [30, 200]; }
+    this.shade();
+  },
+  // Сколько добавить тени, чтобы под текстом было не светлее (на светлом ВК — не темнее) нужного
+  shade() {
+    const l = this.layer;
+    if (!l) return;
+    const c = Cfg.v, light = /light/.test(D.body.getAttribute('scheme') || '') && !THEMES.find(x => x.id === c.theme && x.c), a = Math.max(0, c.solid - (this.where() === 'chat' ? 25 : 0)) / 100, dim = 1 - c.dim / 100, [lo, hi] = this.lum || [30, 200];
+    let x = 0;
+    if (c.clear && a < 1) x = light ? ((222 - 255 * a) / (1 - a) - lo * dim) / (255 - lo * dim) : 1 - (50 - 25 * a) / (1 - a) / Math.max(1, hi * dim);
+    l.style.setProperty('--sh', light ? `rgba(255,255,255,${Math.max(0, Math.min(.92, x)).toFixed(3)})` : `rgba(0,0,0,${Math.max(0, Math.min(.85, x)).toFixed(3)})`);
+    l.classList.toggle('clear', !!c.clear);
+  },
+  // Где лежат блоки ВК. Левое меню своей подложки не имеет — кладём её в слое фона, вёрстку ВК не трогаем
+  areas() {
+    const box = s => { const e = D.querySelector(s), b = e && e.getBoundingClientRect(); return b && b.width && b.height ? b : null; };
+    const out = [], add = (b, r) => b && out.push([b.left, b.top, b.width, b.height, r]);
+    add(box('#page_header_cont'), 0);
+    add(box('.VKCOMMessenger__reforgedRoot') || box('#page_body'), 12);
+    const side = D.querySelector('#layout_sidebar') || D.querySelector('.side_bar_inner'), b = side && side.getBoundingClientRect(), wid = box('.vks-wid');
+    let bare = null;
+    if (b && b.width && b.height) {
+      const last = Wid.box && [...Wid.box.children].filter(e => e.style.display !== 'none').pop(), end = Math.max(side.id ? (side.firstElementChild || side).getBoundingClientRect().bottom - 6 : b.bottom, wid && last ? last.getBoundingClientRect().bottom + 10 : 0);
+      bare = [b.left - 8, b.top + 8, Math.min(b.width, 170) + 4, end - b.top - 8, 10]; out.push(bare);
+    }
+    return { out, bare };
+  },
   cf: () => 'filter' in CanvasRenderingContext2D.prototype,
   // Кадр сразу кладём размытым: размывать весь экран на каждый кадр страницы дорого
   draw(v, c) {
@@ -261,12 +322,26 @@ const Look = {
     this.url = '';
   },
   fit() {
-    const l = this.layer;
-    if (!l) return;
-    if (this.where() !== 'chat') { Object.assign(l.style, { display: '', left: '', top: '', width: '', height: '' }); return; }
-    const m = D.querySelector('.VKCOMMessenger__reforgedRoot .ConvoMain, .MEApp .ConvoMain'), r = m && m.getBoundingClientRect();
-    if (!r || !r.width) { l.style.display = 'none'; return; }
-    Object.assign(l.style, { display: '', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    const l = this.layer, st = (e, k, v) => { if (e && e.style[k] !== v && e['_' + k] !== v) { e['_' + k] = v; e.style[k] = v; } };
+    if (!l) { st(Snow.cv, 'clipPath', ''); return; }
+    const [, soft, , shade, bare] = l.children;
+    if (this.where() === 'chat') {
+      const m = D.querySelector('.VKCOMMessenger__reforgedRoot .ConvoMain, .MEApp .ConvoMain'), r = m && m.getBoundingClientRect();
+      for (const e of [soft, shade]) st(e, 'clipPath', 'none');
+      st(bare, 'display', 'none'); st(Snow.cv, 'clipPath', '');
+      if (!r || !r.width) { l.style.display = 'none'; return; }
+      Object.assign(l.style, { display: '', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+      return;
+    }
+    if (l.style.width) Object.assign(l.style, { left: '', top: '', width: '', height: '' });
+    if (l.style.display) l.style.display = '';
+    const { out, bare: q } = this.areas();
+    const path = out.map(([x, y, w, t, r]) => { r = Math.min(r, w / 2, t / 2); const f = n => Math.round(n * 10) / 10; return `M${f(x + r)} ${f(y)}H${f(x + w - r)}A${r} ${r} 0 0 1 ${f(x + w)} ${f(y + r)}V${f(y + t - r)}A${r} ${r} 0 0 1 ${f(x + w - r)} ${f(y + t)}H${f(x + r)}A${r} ${r} 0 0 1 ${f(x)} ${f(y + t - r)}V${f(y + r)}A${r} ${r} 0 0 1 ${f(x + r)} ${f(y)}Z`; }).join('');
+    for (const e of [soft, shade]) st(e, 'clipPath', path ? `path("${path}")` : 'inset(100%)');
+    st(bare, 'display', q ? 'block' : 'none');
+    if (q) { st(bare, 'left', Math.round(q[0]) + 'px'); st(bare, 'top', Math.round(q[1]) + 'px'); st(bare, 'width', Math.round(q[2]) + 'px'); st(bare, 'height', Math.round(q[3]) + 'px'); }
+    // снег за страницей не должен мелькать между строк
+    st(Snow.cv, 'clipPath', Cfg.v.snow === 'back' && path ? `path(evenodd, "M0 0H${innerWidth}V${innerHeight}H0Z${path}")` : '');
   },
   fx() {
     const v = this.layer && this.layer.querySelector('video');
@@ -283,6 +358,9 @@ const BG_CSS = `
 .vks-bg { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: -1; overflow: hidden; pointer-events: none; }
 .vks-bgi { position: absolute; inset: var(--out, 0px); filter: var(--blur, none); }
 .vks-snow { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; } .vks-snow.front { z-index: 2147482000; }
+.vks-soft, .vks-shade { position: absolute; inset: 0; clip-path: inset(100%); visibility: hidden; } .clear > .vks-soft, .clear > .vks-shade { visibility: visible; }
+.vks-soft > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .vks-shade { background: var(--sh, transparent); transition: background .3s; }
+.vks-bare { position: absolute; display: none; border-radius: 10px; background: var(--vks-block); }
 .vks-dim { position: absolute; inset: 0; background: rgba(0,0,0,var(--dim, 0)); }
 .vks-bgi > img, .vks-bgi > video, .vks-bgi > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .vks-bgi > .vks-low { inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); filter: blur(24px); }

@@ -58,7 +58,7 @@ const Panel = {
   show(tab, kind) { if (kind) { this.kind = kind; this.here = false; } if (!this.shown) { this.tab = tab; this.toggle(true); if (kind) { this.here = false; this.render(); } } else { this.tab = tab; this.render(); } },
   // Шапка с вкладками одна на всё время: черта под вкладкой переезжает, а не появляется заново
   render() {
-    const T = [['log', 'Журнал'], ['wall', 'Фон'], ['look', 'Вид'], ['set', 'Настройки']];
+    const T = [['log', 'Журнал'], ['wall', 'Фон'], ['look', 'Вид'], ['wid', 'Виджеты'], ['set', 'Настройки']];
     if (!this.nav) {
       const step = e => {
         const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0, i = T.findIndex(x => x[0] === this.tab);
@@ -215,7 +215,7 @@ const Panel = {
       peer ? h('div', { class: 'opt' }, h('span', {}, 'Для чего'), this.seg([[false, 'Все чаты'], [true, 'Этот чат']], !!this.one, v => { this.one = v; this.redo(); })) : null,
       ...(c.bg.k || own ? [
         this.one ? null : this.pick('Где', 'bgWhere', [['page', 'Весь ВК'], ['chat', 'Переписка']]),
-        this.range('Затемнение', 'dim', 0, 90, '%'), this.range('Размытие', 'blur', 0, 40, ' px'), this.range('Плотность', 'solid', 0, 100, '%'), still.matches ? null : this.range('Скорость', 'speed', 0, 100, '%')] : [])].filter(Boolean));
+        this.flag('Чёткий текст', 'clear'), this.range('Затемнение', 'dim', 0, 90, '%'), this.range('Размытие', 'blur', 0, 40, ' px'), this.range('Плотность', 'solid', 0, 100, '%'), still.matches ? null : this.range('Скорость', 'speed', 0, 100, '%')] : [])].filter(Boolean));
   },
 
   // ── вид
@@ -233,7 +233,6 @@ const Panel = {
       this.pick('Ширина', 'width', [[0, 'Как в ВК'], [85, '85%'], [100, 'Вся']]),
       D.querySelector('.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]') || !c.garland ? this.flag('Гирлянда', 'garland') : null,
       still.matches ? null : this.snow(),
-      ...this.wids(),
       this.range('Стикеры', 'stk', 30, 100, '%'),
       this.flag('Быстрые чаты в углу', 'fc'), this.flag('Звезда у админов бесед', 'adm'),
       this.fold('Свой CSS', 'css', () => h('textarea', { class: 'inp code', rows: 4, spellcheck: false, 'aria-label': 'Свой CSS', onchange: e => Cfg.set({ css: e.target.value }) }, c.css)),
@@ -245,19 +244,18 @@ const Panel = {
       })].filter(Boolean));
   },
   snow() { return this.pick('Снег', 'snow', [['', 'Нет'], ['back', 'За страницей'], ['front', 'Поверх']]); },
-  wids() {
+  // ── виджеты
+  wid() {
     const c = Cfg.v, all = [...c.wid, ...Wid.kinds.map(x => x[0]).filter(k => !c.wid.includes(k))], name = Object.fromEntries(Wid.kinds);
-    const row = h('div', { class: 'opt' }, h('span', {}, 'Виджеты под меню'), h('button', { type: 'button', class: 'lnk', 'aria-expanded': String(!!this.f_wid), onclick: () => { this.f_wid = !this.f_wid; this.redo(); } }, this.f_wid ? 'Свернуть' : 'Настроить'));
-    if (!this.f_wid) return [row];
     const set = w => { Cfg.set({ wid: w }); this.redo(); };
-    return [row, h('div', { class: 'sub' }, all.flatMap(k => {
+    this.body.append(...all.flatMap(k => {
       const i = c.wid.indexOf(k), id = 'w-' + k;
       return [h('div', { class: 'opt' }, h('label', { for: id, class: 'grow' }, name[k]),
         i > 0 ? h('button', { type: 'button', class: 'ic sm', title: 'Выше', 'aria-label': name[k] + ': выше', onclick: () => { const w = [...c.wid]; w.splice(i, 1); w.splice(i - 1, 0, k); set(w); } }, icon('lift', 14)) : null,
         h('input', { type: 'checkbox', role: 'switch', class: 'sws', id, checked: i >= 0, onchange: e => set(e.target.checked ? [...c.wid, k] : c.wid.filter(x => x !== k)) })),
       k === 'ny' && i >= 0 ? h('div', { class: 'line' }, h('input', { type: 'text', class: 'inp', maxlength: 40, placeholder: 'До Нового года', 'aria-label': 'Название отсчёта', value: c.wName, onchange: e => Cfg.set({ wName: e.target.value.trim() }) }),
-        h('input', { type: 'date', class: 'inp', 'aria-label': 'Дата отсчёта', value: c.wDate, onchange: e => Cfg.set({ wDate: e.target.value }) })) : null];
-    }))];
+        h('input', { type: 'date', class: 'inp', 'aria-label': 'Дата отсчёта', value: c.wDate, onchange: e => Cfg.set({ wDate: e.target.value }) })) : null].filter(Boolean);
+    }));
   },
   // Большие картинки ужимаем до размеров экрана
   async shrink(f) {
@@ -374,7 +372,7 @@ hr { height: 1px; margin: 6px 0; border: 0; background: var(--ln); }
 .ava { flex: none; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: var(--fl); color: var(--tx2); }
 details { margin-top: 6px; } summary { cursor: pointer; color: var(--tx2); }
 .empty { margin: 34px 0; text-align: center; color: var(--tx2); } .ver { color: var(--tx2); }
-.sub { margin: 0 0 4px 1px; padding-left: 12px; box-shadow: inset 1px 0 0 var(--ln); } .set { margin-left: auto; } .grow { flex: 1; cursor: pointer; } .sub input[type="date"] { flex: 0 0 138px; min-width: 0; padding-right: 4px; }
+.sub { margin: 0 0 4px 1px; padding-left: 12px; box-shadow: inset 1px 0 0 var(--ln); } .set { margin-left: auto; } .grow { flex: 1; cursor: pointer; } input[type="date"] { flex: 0 0 138px; min-width: 0; padding-right: 4px; }
 .fold { margin: 0; } .fold summary { padding: 7px 0; } .fold summary:hover { color: var(--tx); }
 .walls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0; }
 .walls button { position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 4px; } .walls img { display: block; width: 100%; height: 100%; object-fit: cover; }

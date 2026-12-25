@@ -14,9 +14,9 @@ const db = [
   mk(7, 201, 'Отчёт сдаём до 12:00 завтрашнего дня'), mk(8, ME, 'Принято'), mk(9, 202, 'Отлично, тогда до вечера'), mk(10, 201, 'До связи'),
 ];
 const page = (flat, ver) => `<!doctype html><html><head><meta charset="utf-8"><style>${css.replace(/<\/style/g, '')}
-body{margin:0;--header-height:48px;--layout-width:960px}#side_bar{float:left}#page_body{float:right;width:795px}.ConvoMain__history{overflow:auto!important}</style><script>window.vk={id:${ME}}</script></head>
-<body scheme="vkcom_dark" class="vkui--vkBase--dark body_im"><div id="page_header_cont"><div id="page_header">ВКонтакте</div></div><div id="page_layout"><div id="side_bar" class="side_bar"><div class="side_bar_inner" style="padding-top:60px;line-height:30px;font-size:13px;color:var(--vkui--color_text_primary)">Профиль<br>Лента<br>Мессенджер<br>Друзья<br>Сообщества<br>Фото<br>Музыка<br>Видео</div></div>
-<div id="page_body"><div id="reforged-root" class="VKCOMMessenger__integrationRoot VKCOMMessenger__reforgedRoot"></div></div></div>
+body{margin:0;--header-height:48px;--layout-width:960px}.LayoutWrapper__body--4KrQR{display:flex}#page_body{padding-top:15px;flex:0 1 auto}.LeftMenu__root--D0gbZ{line-height:30px;font-size:13px;color:var(--vkui--color_text_primary);text-indent:6px}.ConvoMain__history{overflow:auto!important}</style><script>window.vk={id:${ME}}</script></head>
+<body scheme="vkcom_dark" class="vkui--vkBase--dark body_im"><div id="page_header_cont"><div id="page_header">ВКонтакте</div></div><div id="layout_wrapper_root" class="LayoutWrapper__root--aJdwF"><div id="page_layout" class="LayoutWrapper__inner--dj2gG"><div class="LayoutWrapper__body--4KrQR"><div id="layout_sidebar" class="LayoutWrapper__sidebar--pLVRu LayoutWrapper__sidebarFixed--nUNA3"><div class="LeftMenu__root--D0gbZ">Профиль<br>Лента<br>Мессенджер<br>Друзья<br>Сообщества<br>Стикеры<br>Закладки</div></div>
+<div id="page_body" class="LayoutWrapper__content--gOr7u"><div id="reforged-root" class="VKCOMMessenger__integrationRoot VKCOMMessenger__reforgedRoot"></div></div></div></div></div>
 <script>${umd('react')}</script><script>${umd('react-dom')}</script><script>
 const un=s=>s.replace(/<br>/g,'\\n').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
 const e=React.createElement,P=${P},ME=${ME},FLAT=${flat};
