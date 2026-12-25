@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.9.8
+// @version      0.9.9
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -199,7 +199,7 @@ const Log = {
   report() {
     const s = List.state(), a = s && List.all(), fl = List.st && List.st.featureFlags, c = s && [...s.convos.values()].find(c => List.last(c)), it = c && List.last(c);
     const out = {
-      версия: '0.9.8', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
+      версия: '0.9.9', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
       чатов: s && s.convos.size, людей: s && s.peers && s.peers.size, ещё: a && a.hasMore, сбросов: s && s.meta && s.meta.resyncCount,
       выбрано: List.sel && List.sel.size, удаляется: List.run && { i: List.run.i, n: List.run.n }, загрузка: !!List.loading,
       колонка: ['#layout_sidebar', '.side_bar', '.vks-wid', '#page_body'].map(s => { const e = D.querySelector(s), r = e && e.getBoundingClientRect(); return [s, r ? [r.left, r.top, r.width, r.height].map(Math.round).join(' ') : 'нет']; }), виджеты: Cfg.v.wid,
@@ -1660,7 +1660,19 @@ const Keys = {
   start() {
     W.addEventListener('keydown', e => this.key(e), true);
     D.addEventListener('pointerdown', e => this.mark('мышь ' + (String(e.target.className && e.target.className.baseVal === undefined ? e.target.className : '').match(/[A-Za-z]+__[A-Za-z]+/) || [e.target.nodeName])[0]), { passive: true, capture: true });
+    W.addEventListener('click', e => this.photo(e), { passive: true, capture: true });
   },
+  // что лежит поверх середины окна: просмотр фото, окно ВК или сама переписка
+  top() { const e = D.elementFromPoint(innerWidth / 2, innerHeight / 2); return e ? `${e.nodeName} ${e.id} ${String(e.getAttribute('class') || '').slice(0, 60)}`.trim() : ''; },
+  // открылось ли фото после щелчка — для отчёта
+  photo(e) {
+    const a = e.target.closest && e.target.closest('.AttachPhotos__link, .ConvoAttachesPhotos__link, [data-testid="vkme_photo_attachment"]');
+    if (!a) return;
+    const was = this.top(), url = location.href;
+    setTimeout(() => Log.add('щелчок по фото', { отменён: e.defaultPrevented, адрес: location.href === url ? 'тот же' : 'сменился', было: was, стало: this.top() }), 2500);
+  },
+  // поле закрыто окном или просмотром фото — клавиши не наши
+  covered(f) { const r = f.getBoundingClientRect(), e = r.width && D.elementFromPoint(r.left + Math.min(r.width / 2, 40), r.top + Math.min(r.height / 2, 10)); return !e || !f.parentElement.contains(e); },
   mark(s) { this.last = s + (D.querySelector('.ConvoComposer__editing') ? ', правка' : ''); this.at = Date.now(); },
   // для отчёта: что нажали перед сменой чата
   why() { return this.last ? `${this.last}, ${((Date.now() - this.at) / 1000).toFixed(1)} с назад` : ''; },
@@ -1670,7 +1682,7 @@ const Keys = {
     if (!e.isTrusted) return;
     const ed = D.querySelector('.ConvoComposer__editing'), f = D.querySelector('.ConvoComposer .ComposerInput__input[contenteditable="true"], .ConvoMain .ComposerInput__input[contenteditable="true"]'), out = e.target === D.body || e.target === D.documentElement;
     this.mark(k + (out ? ' мимо поля' : ''));
-    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing || !f || Tags.box || List.sel || D.querySelector('.RE_ModalView:not(.RE_ModalView--hidden), [class*="MediaViewer"], .ConvoMain [role="menu"], .MEConfig [role="menu"]')) return;
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing || !f || Tags.box || List.sel || this.covered(f) || D.querySelector('.ConvoMain [role="menu"], .MEConfig [role="menu"]')) return;
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
     if (k === 'Escape') {
       const mine = f.contains(e.target);
@@ -2582,7 +2594,7 @@ const Panel = {
       this.pick('Правки', 'edits', [['chip', 'Кнопкой'], ['open', 'Сразу'], ['off', 'Скрыть']]), h('hr'),
       this.flag('Быстрое открытие чатов', 'fast'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
-      h('div', { class: 'opt' }, this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }), h('span', { class: 'ver' }, 'Версия 0.9.8')));
+      h('div', { class: 'opt' }, this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }), h('span', { class: 'ver' }, 'Версия 0.9.9')));
   },
 
   veil() {

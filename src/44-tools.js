@@ -131,7 +131,19 @@ const Keys = {
   start() {
     W.addEventListener('keydown', e => this.key(e), true);
     D.addEventListener('pointerdown', e => this.mark('мышь ' + (String(e.target.className && e.target.className.baseVal === undefined ? e.target.className : '').match(/[A-Za-z]+__[A-Za-z]+/) || [e.target.nodeName])[0]), { passive: true, capture: true });
+    W.addEventListener('click', e => this.photo(e), { passive: true, capture: true });
   },
+  // что лежит поверх середины окна: просмотр фото, окно ВК или сама переписка
+  top() { const e = D.elementFromPoint(innerWidth / 2, innerHeight / 2); return e ? `${e.nodeName} ${e.id} ${String(e.getAttribute('class') || '').slice(0, 60)}`.trim() : ''; },
+  // открылось ли фото после щелчка — для отчёта
+  photo(e) {
+    const a = e.target.closest && e.target.closest('.AttachPhotos__link, .ConvoAttachesPhotos__link, [data-testid="vkme_photo_attachment"]');
+    if (!a) return;
+    const was = this.top(), url = location.href;
+    setTimeout(() => Log.add('щелчок по фото', { отменён: e.defaultPrevented, адрес: location.href === url ? 'тот же' : 'сменился', было: was, стало: this.top() }), 2500);
+  },
+  // поле закрыто окном или просмотром фото — клавиши не наши
+  covered(f) { const r = f.getBoundingClientRect(), e = r.width && D.elementFromPoint(r.left + Math.min(r.width / 2, 40), r.top + Math.min(r.height / 2, 10)); return !e || !f.parentElement.contains(e); },
   mark(s) { this.last = s + (D.querySelector('.ConvoComposer__editing') ? ', правка' : ''); this.at = Date.now(); },
   // для отчёта: что нажали перед сменой чата
   why() { return this.last ? `${this.last}, ${((Date.now() - this.at) / 1000).toFixed(1)} с назад` : ''; },
@@ -141,7 +153,7 @@ const Keys = {
     if (!e.isTrusted) return;
     const ed = D.querySelector('.ConvoComposer__editing'), f = D.querySelector('.ConvoComposer .ComposerInput__input[contenteditable="true"], .ConvoMain .ComposerInput__input[contenteditable="true"]'), out = e.target === D.body || e.target === D.documentElement;
     this.mark(k + (out ? ' мимо поля' : ''));
-    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing || !f || Tags.box || List.sel || D.querySelector('.RE_ModalView:not(.RE_ModalView--hidden), [class*="MediaViewer"], .ConvoMain [role="menu"], .MEConfig [role="menu"]')) return;
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.isComposing || !f || Tags.box || List.sel || this.covered(f) || D.querySelector('.ConvoMain [role="menu"], .MEConfig [role="menu"]')) return;
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
     if (k === 'Escape') {
       const mine = f.contains(e.target);

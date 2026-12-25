@@ -279,6 +279,10 @@ const ok = (n, v, x) => { console.log(v ? 'ok  ' : 'FAIL', n, v ? '' : x === und
     await p.evaluate(() => document.activeElement.blur()); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); q = await p.evaluate(() => [vkKeys.join(), !!document.querySelector('.ConvoComposer__editing')]); ok(tag + ': Esc отменил правку, чат на месте', q[0] === '' && !q[1], q);
     await p.waitForTimeout(1300); await p.keyboard.press('Escape'); q = await p.evaluate(() => vkKeys.join()); ok(tag + ': обычный Esc работает', q === 'Escape', q);
     await p.evaluate(() => { vkKeys.length = 0; document.activeElement.blur(); }); await p.keyboard.press('ArrowUp'); q = await p.evaluate(() => vkKeys.join()); ok(tag + ': стрелка вверх уходит в поле', q === 'ArrowUp', q);
+    // поверх открыто окно: клавиши остаются ему, а щелчок по фото попадает в отчёт
+    await p.evaluate(() => { vkKeys.length = 0; document.activeElement.blur(); const a = document.createElement('div'); a.className = 'AttachPhotos__link'; a.id = 't-ph'; const v = document.createElement('div'); v.id = 't-view'; v.style.cssText = 'position:fixed;inset:0;z-index:500'; a.onclick = () => document.body.append(v); document.querySelector('.ConvoMain__composerContent').append(a); a.click(); });
+    await p.keyboard.press('ArrowUp'); q = await p.evaluate(() => [vkKeys.join(), document.activeElement === document.body]); ok(tag + ': в просмотре фото клавиши не перехвачены', q[0] === 'ArrowUp мимо' && q[1], q);
+    await p.waitForTimeout(3300); q = await p.evaluate(() => { const l = JSON.parse(sessionStorage.getItem('vks-log')).filter(x => x[1] === 'щелчок по фото').pop(); document.getElementById('t-view').remove(); document.getElementById('t-ph').remove(); return l && l[2]; }); ok(tag + ': фото в отчёте', q && /t-view/.test(q.стало) && !/t-view/.test(q.было), q);
     ok(tag + ': без ошибок', !errs.length, errs);
     await ctx.close();
   }));
