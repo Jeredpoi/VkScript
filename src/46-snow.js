@@ -3,8 +3,9 @@
 const Snow = {
   cv: null,
   // Виды снежинок. b — веточки луча: место от середины и длина; hex — шестиугольник в середине; tip — ромб на конце.
-  // Первые два простые: на мелких подробности слились бы в пятно
+  // От простых к сложным: на мелких подробности слились бы в пятно
   kinds: [
+    { b: [] },
     { b: [[.58, .34]] },
     { b: [[.42, .3], [.72, .2]] },
     { b: [[.34, .2], [.55, .32], [.78, .18]] },
@@ -12,12 +13,14 @@ const Snow = {
     { b: [[.3, .14], [.46, .24], [.62, .25], [.78, .16]] },
     { b: [[.5, .3]], hex: .2, tip: .16 },
   ],
-  sizes: [9, 13, 18, 25],
+  sizes: [6, 9, 12, 16],
+  // какие виды годятся каждому размеру: с какого и сколько
+  fit: [[0, 1], [1, 1], [1, 3], [2, 5]],
   // каждый вид рисуем один раз в нужном размере, дальше только двигаем готовую картинку
   flake(n, s, k) {
     const m = this.kinds[n], c = h('canvas'), px = Math.ceil((s + 2) * k), g = c.getContext('2d'), R = s / 2;
     c.width = c.height = px; g.translate(px / 2, px / 2); g.scale(k, k);
-    g.strokeStyle = g.fillStyle = '#fff'; g.lineCap = g.lineJoin = 'round'; g.lineWidth = Math.max(.9, s * .055);
+    g.strokeStyle = g.fillStyle = '#fff'; g.lineCap = g.lineJoin = 'round'; g.lineWidth = Math.max(.6, s * .055);
     g.beginPath();
     for (let i = 0; i < 6; i++) {
       const a = i * Math.PI / 3, at = (r, d = 0, l = 0) => [Math.cos(a) * r * R + Math.cos(a + d) * l * R, Math.sin(a) * r * R + Math.sin(a + d) * l * R];
@@ -43,7 +46,7 @@ const Snow = {
     // дальние мельче, бледнее и медленнее: самые дальние — точки, ближние — резные, их немного
     const fl = Array.from({ length: Math.min(90, Math.round(w / 17)) }, (_, i, z = Math.random() ** 1.5) => {
       const s = z < .22 ? -1 : z < .45 ? 0 : z < .68 ? 1 : z < .88 ? 2 : 3;
-      return { x: Math.random() * w, y: Math.random() * y, z, s, n: Math.floor(Math.random() * (s < 1 ? 2 : this.kinds.length)), a: Math.random() * 6.28, r: Math.random() * 6.28, v: (Math.random() - .5) * .9, t: Math.random() * 6.28 };
+      return { x: Math.random() * w, y: Math.random() * y, z, s, n: s < 0 ? 0 : this.fit[s][0] + Math.floor(Math.random() * this.fit[s][1]), a: Math.random() * 6.28, r: Math.random() * 6.28, v: (Math.random() - .5) * .9, t: Math.random() * 6.28 };
     });
     const step = t => {
       if (!c.isConnected) return;
@@ -57,9 +60,9 @@ const Snow = {
         if (f.y > y + 15) { f.y = -15; f.x = Math.random() * w; }
         if (f.x < -16) f.x = w + 15; else if (f.x > w + 16) f.x = -15;
         g.globalAlpha = .35 + f.z * .55;
-        if (f.s < 0) { g.setTransform(k, 0, 0, k, 0, 0); g.beginPath(); g.arc(f.x, f.y, .8 + f.z * 2, 0, 6.29); g.fill(); continue; }
+        if (f.s < 0) { g.setTransform(k, 0, 0, k, 0, 0); g.beginPath(); g.arc(f.x, f.y, .7 + f.z * 1.5, 0, 6.29); g.fill(); continue; }
         // кружится и чуть покачивается, будто поворачивается к нам боком
-        const p = pic[f.s][f.n], q = .82 + Math.cos(f.t) * .18, co = Math.cos(f.r), si = Math.sin(f.r);
+        const p = pic[f.s][f.n], q = .88 + Math.cos(f.t) * .12, co = Math.cos(f.r), si = Math.sin(f.r);
         g.setTransform(co * q, si * q, -si, co, f.x * k, f.y * k); g.drawImage(p, -p.width / 2, -p.height / 2);
       }
     };
