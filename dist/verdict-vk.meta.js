@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.9.10
+// @version      0.9.11
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
