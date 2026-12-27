@@ -1,5 +1,6 @@
 // ───── запуск ─────
 Log.start();
+Rest.start();
 Net.hook();
 sheet(D, CHAT_CSS + BG_CSS + LIST_CSS + WID_CSS + TOGGLE_CSS);
 Look.start();

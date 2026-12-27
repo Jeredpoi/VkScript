@@ -274,7 +274,7 @@ const Panel = {
       this.flag('Нечиталка во всех чатах', 'noRead'), this.flag('Неписалка во всех чатах', 'noType'), this.flag('Слушать голосовые незаметно', 'noPlayed'), ...this.veil(), h('hr'),
       this.flag('Удалённые в переписке', 'del'), this.flag('И мои удалённые', 'mine'),
       this.pick('Правки', 'edits', [['chip', 'Кнопкой'], ['open', 'Сразу'], ['off', 'Скрыть']]), h('hr'),
-      this.flag('Быстрое открытие чатов', 'fast'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
+      this.flag('Быстрое открытие чатов', 'fast'), still.matches ? null : this.flag('Пауза фона, когда ВК не активен', 'rest'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
       h('div', { class: 'opt' }, this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }), h('span', { class: 'ver' }, 'Версия __VERSION__')));
   },

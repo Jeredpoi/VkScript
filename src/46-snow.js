@@ -1,7 +1,7 @@
 // ───── снег ─────
 // back — за страницей: виден по краям и сквозь блоки, текст не перекрывает; front — поверх всего
 const Snow = {
-  cv: null,
+  cv: null, cut: [],
   // Виды снежинок. b — веточки луча: место от середины и длина; hex — шестиугольник в середине; tip — ромб на конце.
   // От простых к сложным: на мелких подробности слились бы в пятно
   kinds: [
@@ -40,7 +40,7 @@ const Snow = {
     if (!on) { const c = this.cv; this.cv = null; move(c, [{ opacity: 1 }, { opacity: 0 }], 700).then(() => { c.remove(); }); return; }
     if (!D.body) { D.addEventListener('DOMContentLoaded', () => this.sync(), { once: true }); return; }
     const c = this.cv = h('canvas', { class: 'vks-snow' + (Cfg.v.snow === 'front' ? ' front' : ''), 'aria-hidden': 'true' }), g = c.getContext('2d');
-    let w = 0, y = 0, k = 1, last = 0, wind = 0, pic = [];
+    let w = 0, y = 0, k = 1, wind = 0, pic = [];
     const size = () => { const was = k; k = Math.min(2, W.devicePixelRatio || 1); if (was !== k || !pic.length) pic = this.sizes.map(s => this.kinds.map((_, n) => this.flake(n, s, k))); w = innerWidth; y = innerHeight; c.width = w * k; c.height = y * k; };
     size(); D.body.append(c);
     // дальние мельче, бледнее и медленнее: самые дальние — точки, ближние — резные, их немного
@@ -48,10 +48,8 @@ const Snow = {
       const s = z < .22 ? -1 : z < .45 ? 0 : z < .68 ? 1 : z < .88 ? 2 : 3;
       return { x: Math.random() * w, y: Math.random() * y, z, s, n: s < 0 ? 0 : this.fit[s][0] + Math.floor(Math.random() * this.fit[s][1]), a: Math.random() * 6.28, r: Math.random() * 6.28, v: (Math.random() - .5) * .9, t: Math.random() * 6.28 };
     });
-    const step = t => {
-      if (!c.isConnected) return;
-      requestAnimationFrame(step);
-      const d = Math.min(.1, (t - last) / 1000); last = t;
+    const step = (t, d) => {
+      if (!c.isConnected) return Beat.drop(step);
       if (w !== innerWidth || y !== innerHeight) size();
       wind = Math.sin(t / 9000) * 9;
       g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, w, y); g.fillStyle = '#fff';
@@ -65,8 +63,9 @@ const Snow = {
         const p = pic[f.s][f.n], q = .88 + Math.cos(f.t) * .12, co = Math.cos(f.r), si = Math.sin(f.r);
         g.setTransform(co * q, si * q, -si, co, f.x * k, f.y * k); g.drawImage(p, -p.width / 2, -p.height / 2);
       }
+      if (this.cut.length) { g.setTransform(k, 0, 0, k, 0, 0); for (const [x, t, a, b] of this.cut) g.clearRect(x, t, a, b); }
     };
-    requestAnimationFrame(step);
+    Beat.add(step);
     move(c, [{ opacity: 0 }, { opacity: 1 }], 900);
   },
 };

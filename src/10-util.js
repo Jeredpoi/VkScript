@@ -100,7 +100,7 @@ const Cfg = {
     theme: '', accent: '', bg: { k: '' }, chatBg: {}, bgWhere: 'page', dim: 35, blur: 0, solid: 82, speed: 25,
     font: '', size: 0, radius: -1, bubIn: '', bubOut: '', ava: '', width: 0, garland: true, css: '',
     del: true, mine: false, edits: 'chip', keep: 30, noRead: false, noType: false, readOf: {}, typeOf: {}, fast: true, tags: {}, tagOf: {}, sort: '',
-    tpl: [], tplOn: true, askCall: true, noPlayed: false, noStat: true, adm: true, snow: '', wid: [], wNote: '', wName: '', wDate: '', clear: true, foot: false, fc: true, veil: false, stk: 100,
+    tpl: [], tplOn: true, askCall: true, noPlayed: false, noStat: true, adm: true, snow: '', wid: [], wNote: '', wName: '', wDate: '', clear: true, rest: true, foot: false, fc: true, veil: false, stk: 100,
     vName: true, vAva: true, vText: false, vList: false, vAtt: false, vPow: 6, vHover: true, vKey: '',
   },
   v: null, subs: [],
@@ -135,3 +135,37 @@ const Cfg = {
 };
 Cfg.load();
 W.addEventListener('storage', e => { if (e.key === 'vks.cfg') { Cfg.load(); Cfg.fire(); } });
+
+// Общий такт для фона и снега: не чаще 30 раз в секунду, всё за один кадр страницы. Нечего рисовать — такта нет
+const Beat = {
+  fs: new Set(), on: false, last: 0,
+  add(f) { this.fs.add(f); this.go(); },
+  drop(f) { this.fs.delete(f); },
+  go() { if (!this.on && this.fs.size && !Rest.on) { this.on = true; requestAnimationFrame(t => this.step(t)); } },
+  step(t) {
+    this.on = false;
+    this.go();
+    // на экране в 60 Гц это каждый второй кадр, в 144 — каждый пятый
+    if (t - this.last < 30) return;
+    const d = Math.min(.1, (t - this.last) / 1000); this.last = t;
+    for (const f of this.fs) f(t, d);
+  },
+};
+// Пауза: окно ВК не активно (игра, другая программа) или три минуты никто не трогал мышь и клавиши
+const Rest = {
+  on: false, at: 0, subs: [],
+  start() {
+    const wake = () => { this.at = Date.now(); if (this.on) this.look(); };
+    for (const e of ['focus', 'pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(e, wake, { passive: true, capture: true });
+    this.at = Date.now();
+    setInterval(() => { if (!D.hidden) this.look(); }, 1000);
+    Cfg.subs.push(() => this.look());
+  },
+  // мышь над окном без фокуса тоже будит, на десять секунд
+  look() {
+    const idle = Date.now() - this.at, on = !!Cfg.v.rest && idle > (D.hasFocus() ? 180000 : 10000);
+    if (on === this.on) return;
+    this.on = on;
+    Beat.go(); for (const f of this.subs) f();
+  },
+};

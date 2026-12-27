@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VERDICT ВК
 // @namespace    verdict.vk
-// @version      0.9.12
+// @version      0.9.13
 // @description  Удалённые и изменённые сообщения, фоны и оформление мессенджера ВКонтакте
 // @match        https://vk.com/*
 // @match        https://vk.ru/*
@@ -118,7 +118,7 @@ const Cfg = {
     theme: '', accent: '', bg: { k: '' }, chatBg: {}, bgWhere: 'page', dim: 35, blur: 0, solid: 82, speed: 25,
     font: '', size: 0, radius: -1, bubIn: '', bubOut: '', ava: '', width: 0, garland: true, css: '',
     del: true, mine: false, edits: 'chip', keep: 30, noRead: false, noType: false, readOf: {}, typeOf: {}, fast: true, tags: {}, tagOf: {}, sort: '',
-    tpl: [], tplOn: true, askCall: true, noPlayed: false, noStat: true, adm: true, snow: '', wid: [], wNote: '', wName: '', wDate: '', clear: true, foot: false, fc: true, veil: false, stk: 100,
+    tpl: [], tplOn: true, askCall: true, noPlayed: false, noStat: true, adm: true, snow: '', wid: [], wNote: '', wName: '', wDate: '', clear: true, rest: true, foot: false, fc: true, veil: false, stk: 100,
     vName: true, vAva: true, vText: false, vList: false, vAtt: false, vPow: 6, vHover: true, vKey: '',
   },
   v: null, subs: [],
@@ -153,6 +153,40 @@ const Cfg = {
 };
 Cfg.load();
 W.addEventListener('storage', e => { if (e.key === 'vks.cfg') { Cfg.load(); Cfg.fire(); } });
+
+// Общий такт для фона и снега: не чаще 30 раз в секунду, всё за один кадр страницы. Нечего рисовать — такта нет
+const Beat = {
+  fs: new Set(), on: false, last: 0,
+  add(f) { this.fs.add(f); this.go(); },
+  drop(f) { this.fs.delete(f); },
+  go() { if (!this.on && this.fs.size && !Rest.on) { this.on = true; requestAnimationFrame(t => this.step(t)); } },
+  step(t) {
+    this.on = false;
+    this.go();
+    // на экране в 60 Гц это каждый второй кадр, в 144 — каждый пятый
+    if (t - this.last < 30) return;
+    const d = Math.min(.1, (t - this.last) / 1000); this.last = t;
+    for (const f of this.fs) f(t, d);
+  },
+};
+// Пауза: окно ВК не активно (игра, другая программа) или три минуты никто не трогал мышь и клавиши
+const Rest = {
+  on: false, at: 0, subs: [],
+  start() {
+    const wake = () => { this.at = Date.now(); if (this.on) this.look(); };
+    for (const e of ['focus', 'pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(e, wake, { passive: true, capture: true });
+    this.at = Date.now();
+    setInterval(() => { if (!D.hidden) this.look(); }, 1000);
+    Cfg.subs.push(() => this.look());
+  },
+  // мышь над окном без фокуса тоже будит, на десять секунд
+  look() {
+    const idle = Date.now() - this.at, on = !!Cfg.v.rest && idle > (D.hasFocus() ? 180000 : 10000);
+    if (on === this.on) return;
+    this.on = on;
+    Beat.go(); for (const f of this.subs) f();
+  },
+};
 
 // ───── отчёт о сбоях ─────
 // Последние события ВК в этой вкладке: названия запросов, время, ошибки, состояние списка чатов.
@@ -200,7 +234,7 @@ const Log = {
   report() {
     const s = List.state(), a = s && List.all(), fl = List.st && List.st.featureFlags, c = s && [...s.convos.values()].find(c => List.last(c)), it = c && List.last(c);
     const out = {
-      версия: '0.9.12', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
+      версия: '0.9.13', браузер: navigator.userAgent, окно: [innerWidth, innerHeight, devicePixelRatio], ядер: navigator.hardwareConcurrency,
       чатов: s && s.convos.size, людей: s && s.peers && s.peers.size, ещё: a && a.hasMore, сбросов: s && s.meta && s.meta.resyncCount,
       выбрано: List.sel && List.sel.size, удаляется: List.run && { i: List.run.i, n: List.run.n }, загрузка: !!List.loading,
       колонка: ['#layout_sidebar', '.side_bar', '.vks-wid', '#page_body'].map(s => { const e = D.querySelector(s), r = e && e.getBoundingClientRect(); return [s, r ? [r.left, r.top, r.width, r.height].map(Math.round).join(' ') : 'нет']; }), виджеты: Cfg.v.wid,
@@ -1781,7 +1815,7 @@ const WALLS = [
 // ───── снег ─────
 // back — за страницей: виден по краям и сквозь блоки, текст не перекрывает; front — поверх всего
 const Snow = {
-  cv: null,
+  cv: null, cut: [],
   // Виды снежинок. b — веточки луча: место от середины и длина; hex — шестиугольник в середине; tip — ромб на конце.
   // От простых к сложным: на мелких подробности слились бы в пятно
   kinds: [
@@ -1820,7 +1854,7 @@ const Snow = {
     if (!on) { const c = this.cv; this.cv = null; move(c, [{ opacity: 1 }, { opacity: 0 }], 700).then(() => { c.remove(); }); return; }
     if (!D.body) { D.addEventListener('DOMContentLoaded', () => this.sync(), { once: true }); return; }
     const c = this.cv = h('canvas', { class: 'vks-snow' + (Cfg.v.snow === 'front' ? ' front' : ''), 'aria-hidden': 'true' }), g = c.getContext('2d');
-    let w = 0, y = 0, k = 1, last = 0, wind = 0, pic = [];
+    let w = 0, y = 0, k = 1, wind = 0, pic = [];
     const size = () => { const was = k; k = Math.min(2, W.devicePixelRatio || 1); if (was !== k || !pic.length) pic = this.sizes.map(s => this.kinds.map((_, n) => this.flake(n, s, k))); w = innerWidth; y = innerHeight; c.width = w * k; c.height = y * k; };
     size(); D.body.append(c);
     // дальние мельче, бледнее и медленнее: самые дальние — точки, ближние — резные, их немного
@@ -1828,10 +1862,8 @@ const Snow = {
       const s = z < .22 ? -1 : z < .45 ? 0 : z < .68 ? 1 : z < .88 ? 2 : 3;
       return { x: Math.random() * w, y: Math.random() * y, z, s, n: s < 0 ? 0 : this.fit[s][0] + Math.floor(Math.random() * this.fit[s][1]), a: Math.random() * 6.28, r: Math.random() * 6.28, v: (Math.random() - .5) * .9, t: Math.random() * 6.28 };
     });
-    const step = t => {
-      if (!c.isConnected) return;
-      requestAnimationFrame(step);
-      const d = Math.min(.1, (t - last) / 1000); last = t;
+    const step = (t, d) => {
+      if (!c.isConnected) return Beat.drop(step);
       if (w !== innerWidth || y !== innerHeight) size();
       wind = Math.sin(t / 9000) * 9;
       g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, w, y); g.fillStyle = '#fff';
@@ -1845,8 +1877,9 @@ const Snow = {
         const p = pic[f.s][f.n], q = .88 + Math.cos(f.t) * .12, co = Math.cos(f.r), si = Math.sin(f.r);
         g.setTransform(co * q, si * q, -si, co, f.x * k, f.y * k); g.drawImage(p, -p.width / 2, -p.height / 2);
       }
+      if (this.cut.length) { g.setTransform(k, 0, 0, k, 0, 0); for (const [x, t, a, b] of this.cut) g.clearRect(x, t, a, b); }
     };
-    requestAnimationFrame(step);
+    Beat.add(step);
     move(c, [{ opacity: 0 }, { opacity: 1 }], 900);
   },
 };
@@ -2015,10 +2048,12 @@ const Look = {
     setInterval(() => {
       const p = peerNow();
       if (p !== was) { Log.add(p ? was ? 'другой чат' : 'открыт чат' : 'чат закрыт', Keys.why()); was = p; }
+      if (D.hidden) return;
       this.foot();
       if (this.path !== location.href) { this.path = location.href; this.apply(); } else this.fit();
     }, 400);
-    D.addEventListener('visibilitychange', () => this.fx());
+    D.addEventListener('visibilitychange', () => { this.fx(); this.fit(); });
+    Rest.subs.push(() => this.fx());
     W.addEventListener('resize', () => { this.fit(); this.bake(); });
     still.addEventListener('change', () => this.fx());
   },
@@ -2161,7 +2196,7 @@ const Look = {
     const vd = this.layer.querySelector('video');
     // кадры на холсте уже размыты; ползунок двигают — перерисовываем тот, что на виду, даже если видео стоит
     const F = vd && vd._fade;
-    if (F && F.n && F.blur !== Cfg.v.blur) { F.blur = Cfg.v.blur; for (const c of F.cv) this.draw(vd, c); }
+    if (F && F.n && F.blur !== Cfg.v.blur) { F.blur = Cfg.v.blur; for (const c of F.cv) this.draw(vd, c); F.p = 0; F.draw(performance.now()); }
     if (!(vd && this.cf() && (vd._cv || F && F.n))) this.layer.style.setProperty('--blur', Cfg.v.blur ? `blur(${Cfg.v.blur}px)` : 'none');
     this.layer.style.setProperty('--out', -Cfg.v.blur * 2 + 'px');
     this.fit(); this.fx(); this.bake(); this.shade();
@@ -2196,40 +2231,46 @@ const Look = {
       const l = this.layer;
       if (!l || !l.contains(v)) { if (v._was) clearInterval(t); return; }
       v._was = 1;
-      if (Cfg.v.clear && !D.hidden && !v.paused && v.readyState > 1) this.small(v, l.children[1].firstChild, .2);
-    }, 140); v.addEventListener('error', () => clearInterval(t)); }
+      if (Cfg.v.clear && !D.hidden && !v.paused && v.readyState > 1) this.small(v, l.children[1].firstChild, .3);
+    }, 250); v.addEventListener('error', () => clearInterval(t)); }
     v._still = still;
     if (still) v.addEventListener('loadeddata', () => this.bake(), { once: true });
     return v;
   },
   avg(bm) { const g = h('canvas', { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data].slice(0, 3).map(x => x.toString(16).padStart(2, '0')).join(''); },
-  // Медленное видео — это 6–8 кадров в секунду. Каждый кадр кладём на свой холст, и он плавно проступает поверх прежних.
-  // Прозрачность ведёт сам браузер с частотой экрана, поэтому движение не дёргается, даже когда страница занята
+  // Медленное видео — это 6–8 кадров в секунду. Между прежним и новым кадром рисуем промежуточные, всё на одном холсте.
+  // Прозрачность нескольких холстов на весь экран выходила втрое дороже
   smooth(v) {
     if (v._fade || !v.requestVideoFrameCallback) return;
-    const F = v._fade = { n: 0, cv: Array.from({ length: 4 }, () => h('canvas')), tail: h('canvas'), top: null };
-    F.box = h('div', { class: 'vks-fr' }, F.cv, F.tail);
-    let at = 0, gap = 1000 / 25 / (v.playbackRate || 1), pos = 0;
-    const show = (c, from, to, duration) => { if (c._a) c._a.cancel(); c._a = c.animate([{ opacity: from }, { opacity: to }], { duration, easing: 'linear', fill: 'both' }); };
+    const F = v._fade = { n: 0, cv: [h('canvas'), h('canvas')], out: h('canvas'), tail: h('canvas'), p: 0 };
+    F.box = h('div', { class: 'vks-fr' }, F.out);
+    const g = F.out.getContext('2d', { alpha: false });
+    let at = 0, seam = 0, gap = 1000 / 25 / (v.playbackRate || 1), pos = 0;
+    F.draw = now => {
+      const [a, b] = F.cv, p = F.n < 2 ? 1 : Math.min(1, (now - at) / gap), tail = seam ? 1 - (now - seam) / 1600 : 0;
+      if (p === 1 && F.p === 1 && !seam) return; // картинка не изменилась
+      F.p = p;
+      if (F.out.width !== b.width || F.out.height !== b.height) { F.out.width = b.width; F.out.height = b.height; }
+      if (p < 1) { g.globalAlpha = 1; g.drawImage(a, 0, 0); }
+      g.globalAlpha = p; g.drawImage(b, 0, 0);
+      if (tail > 0) { g.globalAlpha = tail; g.drawImage(F.tail, 0, 0, b.width, b.height); } else seam = 0;
+    };
     const frame = (now, meta) => {
       if (!v.isConnected || v._fade !== F) return;
       v.requestVideoFrameCallback(frame);
-      const t = meta.mediaTime;
+      if (!v.videoWidth) return; // первый кадр бывает ещё без размера
+      now = performance.now();
+      const t = meta.mediaTime, d = now - at;
       // видео пошло сначала: последний кадр тает поверх, и стыка не видно
-      // видео пошло сначала: последний кадр тает поверх, и стыка не видно
-      if (F.top && t < pos - .5) { F.tail.width = F.top.width; F.tail.height = F.top.height; F.tail.getContext('2d').drawImage(F.top, 0, 0); show(F.tail, 1, 0, 1600); }
-      pos = t;
-      const d = now - at; at = now;
+      if (F.n && t < pos - .5) { F.tail.width = F.out.width; F.tail.height = F.out.height; F.tail.getContext('2d').drawImage(F.out, 0, 0); seam = now; }
+      pos = t; at = now;
       if (F.n && d < 1500) gap += (d - gap) * .25;
-      const c = F.top = F.cv[F.n % 4];
-      this.draw(v, c);
-      c.style.zIndex = ++F.n;
-      if (F.n === 1) { v.after(F.box); this.layer && this.layer.style.setProperty('--blur', this.cf() ? 'none' : `blur(${Cfg.v.blur}px)`); }
-      show(c, F.n === 1 ? 1 : 0, 1, F.n === 1 ? 1 : Math.min(1500, gap * 2));
+      F.cv.reverse(); this.draw(v, F.cv[1]); F.p = 0;
+      if (++F.n === 1) { F.draw(now); v.after(F.box); this.layer && this.layer.style.setProperty('--blur', this.cf() ? 'none' : `blur(${Cfg.v.blur}px)`); Beat.add(F.draw); }
     };
     v.requestVideoFrameCallback(frame);
   },
-  plainV(v) { if (!v._fade) return; const f = v._fade; v._fade = null; f.box.remove(); },
+  plainV(v) { if (!v || !v._fade) return; const f = v._fade; v._fade = null; Beat.drop(f.draw); f.box.remove(); },
   // Чёткий текст: под блоками ВК лежит тот же фон, но мягкий — мелкие детали не спорят с буквами.
   // Холст маленький, поэтому это почти ничего не стоит, в отличие от backdrop-filter
   small(src, c, mix = 1) {
@@ -2303,19 +2344,19 @@ const Look = {
   // soft — старый фон остаётся снизу, пока новый проявляется
   drop(soft) {
     const l = this.layer, url = this.url;
-    if (l) { const v = l.querySelector('video'); if (v) v.pause(); if (soft && !D.hidden) { move(l, [{ opacity: 1 }, { opacity: 0 }], 700).then(() => l.remove()); } else l.remove(); }
+    if (l) { const v = l.querySelector('video'); if (v) { v.pause(); if (v._fade) Beat.drop(v._fade.draw); } if (soft && !D.hidden) { move(l, [{ opacity: 1 }, { opacity: 0 }], 700).then(() => l.remove()); } else l.remove(); }
     this.layer = null;
     if (url) setTimeout(() => URL.revokeObjectURL(url), 1500);
     this.url = '';
   },
   fit() {
     const l = this.layer, st = (e, k, v) => { if (e && e.style[k] !== v && e['_' + k] !== v) { e['_' + k] = v; e.style[k] = v; } };
-    if (!l) { st(Snow.cv, 'clipPath', ''); return; }
+    if (!l) { Snow.cut = []; return; }
     const [, soft, , shade, bare] = l.children;
     if (this.where() === 'chat') {
       const m = D.querySelector('.VKCOMMessenger__reforgedRoot .ConvoMain, .MEApp .ConvoMain'), r = m && m.getBoundingClientRect();
       for (const e of [soft, shade]) st(e, 'clipPath', 'none');
-      st(bare, 'display', 'none'); st(Snow.cv, 'clipPath', '');
+      st(bare, 'display', 'none'); Snow.cut = [];
       if (!r || !r.width) { l.style.display = 'none'; return; }
       Object.assign(l.style, { display: '', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
       return;
@@ -2327,8 +2368,8 @@ const Look = {
     for (const e of [soft, shade]) st(e, 'clipPath', path ? `path("${path}")` : 'inset(100%)');
     st(bare, 'display', q ? 'block' : 'none');
     if (q) { st(bare, 'left', Math.round(q[0]) + 'px'); st(bare, 'top', Math.round(q[1]) + 'px'); st(bare, 'width', Math.round(q[2]) + 'px'); st(bare, 'height', Math.round(q[3]) + 'px'); }
-    // снег за страницей не должен мелькать между строк
-    st(Snow.cv, 'clipPath', Cfg.v.snow === 'back' && path ? `path(evenodd, "M0 0H${innerWidth}V${innerHeight}H0Z${path}")` : '');
+    // снег за страницей не должен мелькать между строк. clip-path на весь экран стоил треть процессора, поэтому стираем на самом холсте
+    Snow.cut = Cfg.v.snow === 'back' ? out : [];
   },
   fx() {
     const v = this.layer && this.layer.querySelector('video');
@@ -2338,7 +2379,7 @@ const Look = {
     const r = Math.max(.0625, s);
     if (s && v.playbackRate !== r) { clearTimeout(this.rt); const set = () => { v.playbackRate = v.defaultPlaybackRate = r; }; v.paused ? set() : (this.rt = setTimeout(set, 120)); }
     if (s && (s < 1 || Cfg.v.blur)) this.smooth(v); else if (s) this.plainV(v);
-    s && !still.matches && !D.hidden ? v.play().catch(() => {}) : v.pause();
+    s && !still.matches && !D.hidden && !Rest.on ? v.play().catch(() => {}) : v.pause();
   },
 };
 const BG_CSS = `
@@ -2353,7 +2394,7 @@ const BG_CSS = `
 .vks-bgi > img, .vks-bgi > video, .vks-bgi > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .vks-bgi > .vks-low { inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); filter: blur(24px); }
 .vks-bgi > .vks-1st { inset: 0; width: 100%; height: 100%; filter: none; }
-.vks-fr { position: absolute; inset: 0; isolation: isolate; } .vks-fr canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; } .vks-fr canvas:last-child { z-index: 2147483647; }
+.vks-fr { position: absolute; inset: 0; isolation: isolate; } .vks-fr canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 `;
 
 // ───── панель ─────
@@ -2632,9 +2673,9 @@ const Panel = {
       this.flag('Нечиталка во всех чатах', 'noRead'), this.flag('Неписалка во всех чатах', 'noType'), this.flag('Слушать голосовые незаметно', 'noPlayed'), ...this.veil(), h('hr'),
       this.flag('Удалённые в переписке', 'del'), this.flag('И мои удалённые', 'mine'),
       this.pick('Правки', 'edits', [['chip', 'Кнопкой'], ['open', 'Сразу'], ['off', 'Скрыть']]), h('hr'),
-      this.flag('Быстрое открытие чатов', 'fast'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
+      this.flag('Быстрое открытие чатов', 'fast'), still.matches ? null : this.flag('Пауза фона, когда ВК не активен', 'rest'), this.flag('Без аналитики ВК', 'noStat'), this.flag('Шаблоны у поля ввода', 'tplOn'), this.flag('Спрашивать перед звонком', 'askCall'),
       this.pick('Хранить, дней', 'keep', [[7, '7'], [30, '30'], [90, '90'], [0, 'Всегда']]),
-      h('div', { class: 'opt' }, this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }), h('span', { class: 'ver' }, 'Версия 0.9.12')));
+      h('div', { class: 'opt' }, this.sure('Очистить историю', async () => { await Store.wipe(); this.toast('История очищена'); }), h('span', { class: 'ver' }, 'Версия 0.9.13')));
   },
 
   veil() {
@@ -2764,6 +2805,7 @@ input[type="color"] { box-shadow: 0 0 0 1px var(--ln); width: 20px; height: 20px
 
 // ───── запуск ─────
 Log.start();
+Rest.start();
 Net.hook();
 sheet(D, CHAT_CSS + BG_CSS + LIST_CSS + WID_CSS + TOGGLE_CSS);
 Look.start();

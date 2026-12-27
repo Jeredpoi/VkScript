@@ -46,10 +46,12 @@ const Look = {
     setInterval(() => {
       const p = peerNow();
       if (p !== was) { Log.add(p ? was ? 'другой чат' : 'открыт чат' : 'чат закрыт', Keys.why()); was = p; }
+      if (D.hidden) return;
       this.foot();
       if (this.path !== location.href) { this.path = location.href; this.apply(); } else this.fit();
     }, 400);
-    D.addEventListener('visibilitychange', () => this.fx());
+    D.addEventListener('visibilitychange', () => { this.fx(); this.fit(); });
+    Rest.subs.push(() => this.fx());
     W.addEventListener('resize', () => { this.fit(); this.bake(); });
     still.addEventListener('change', () => this.fx());
   },
@@ -192,7 +194,7 @@ const Look = {
     const vd = this.layer.querySelector('video');
     // кадры на холсте уже размыты; ползунок двигают — перерисовываем тот, что на виду, даже если видео стоит
     const F = vd && vd._fade;
-    if (F && F.n && F.blur !== Cfg.v.blur) { F.blur = Cfg.v.blur; for (const c of F.cv) this.draw(vd, c); }
+    if (F && F.n && F.blur !== Cfg.v.blur) { F.blur = Cfg.v.blur; for (const c of F.cv) this.draw(vd, c); F.p = 0; F.draw(performance.now()); }
     if (!(vd && this.cf() && (vd._cv || F && F.n))) this.layer.style.setProperty('--blur', Cfg.v.blur ? `blur(${Cfg.v.blur}px)` : 'none');
     this.layer.style.setProperty('--out', -Cfg.v.blur * 2 + 'px');
     this.fit(); this.fx(); this.bake(); this.shade();
@@ -227,40 +229,46 @@ const Look = {
       const l = this.layer;
       if (!l || !l.contains(v)) { if (v._was) clearInterval(t); return; }
       v._was = 1;
-      if (Cfg.v.clear && !D.hidden && !v.paused && v.readyState > 1) this.small(v, l.children[1].firstChild, .2);
-    }, 140); v.addEventListener('error', () => clearInterval(t)); }
+      if (Cfg.v.clear && !D.hidden && !v.paused && v.readyState > 1) this.small(v, l.children[1].firstChild, .3);
+    }, 250); v.addEventListener('error', () => clearInterval(t)); }
     v._still = still;
     if (still) v.addEventListener('loadeddata', () => this.bake(), { once: true });
     return v;
   },
   avg(bm) { const g = h('canvas', { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0, 1, 1); return '#' + [...g.getImageData(0, 0, 1, 1).data].slice(0, 3).map(x => x.toString(16).padStart(2, '0')).join(''); },
-  // Медленное видео — это 6–8 кадров в секунду. Каждый кадр кладём на свой холст, и он плавно проступает поверх прежних.
-  // Прозрачность ведёт сам браузер с частотой экрана, поэтому движение не дёргается, даже когда страница занята
+  // Медленное видео — это 6–8 кадров в секунду. Между прежним и новым кадром рисуем промежуточные, всё на одном холсте.
+  // Прозрачность нескольких холстов на весь экран выходила втрое дороже
   smooth(v) {
     if (v._fade || !v.requestVideoFrameCallback) return;
-    const F = v._fade = { n: 0, cv: Array.from({ length: 4 }, () => h('canvas')), tail: h('canvas'), top: null };
-    F.box = h('div', { class: 'vks-fr' }, F.cv, F.tail);
-    let at = 0, gap = 1000 / 25 / (v.playbackRate || 1), pos = 0;
-    const show = (c, from, to, duration) => { if (c._a) c._a.cancel(); c._a = c.animate([{ opacity: from }, { opacity: to }], { duration, easing: 'linear', fill: 'both' }); };
+    const F = v._fade = { n: 0, cv: [h('canvas'), h('canvas')], out: h('canvas'), tail: h('canvas'), p: 0 };
+    F.box = h('div', { class: 'vks-fr' }, F.out);
+    const g = F.out.getContext('2d', { alpha: false });
+    let at = 0, seam = 0, gap = 1000 / 25 / (v.playbackRate || 1), pos = 0;
+    F.draw = now => {
+      const [a, b] = F.cv, p = F.n < 2 ? 1 : Math.min(1, (now - at) / gap), tail = seam ? 1 - (now - seam) / 1600 : 0;
+      if (p === 1 && F.p === 1 && !seam) return; // картинка не изменилась
+      F.p = p;
+      if (F.out.width !== b.width || F.out.height !== b.height) { F.out.width = b.width; F.out.height = b.height; }
+      if (p < 1) { g.globalAlpha = 1; g.drawImage(a, 0, 0); }
+      g.globalAlpha = p; g.drawImage(b, 0, 0);
+      if (tail > 0) { g.globalAlpha = tail; g.drawImage(F.tail, 0, 0, b.width, b.height); } else seam = 0;
+    };
     const frame = (now, meta) => {
       if (!v.isConnected || v._fade !== F) return;
       v.requestVideoFrameCallback(frame);
-      const t = meta.mediaTime;
+      if (!v.videoWidth) return; // первый кадр бывает ещё без размера
+      now = performance.now();
+      const t = meta.mediaTime, d = now - at;
       // видео пошло сначала: последний кадр тает поверх, и стыка не видно
-      // видео пошло сначала: последний кадр тает поверх, и стыка не видно
-      if (F.top && t < pos - .5) { F.tail.width = F.top.width; F.tail.height = F.top.height; F.tail.getContext('2d').drawImage(F.top, 0, 0); show(F.tail, 1, 0, 1600); }
-      pos = t;
-      const d = now - at; at = now;
+      if (F.n && t < pos - .5) { F.tail.width = F.out.width; F.tail.height = F.out.height; F.tail.getContext('2d').drawImage(F.out, 0, 0); seam = now; }
+      pos = t; at = now;
       if (F.n && d < 1500) gap += (d - gap) * .25;
-      const c = F.top = F.cv[F.n % 4];
-      this.draw(v, c);
-      c.style.zIndex = ++F.n;
-      if (F.n === 1) { v.after(F.box); this.layer && this.layer.style.setProperty('--blur', this.cf() ? 'none' : `blur(${Cfg.v.blur}px)`); }
-      show(c, F.n === 1 ? 1 : 0, 1, F.n === 1 ? 1 : Math.min(1500, gap * 2));
+      F.cv.reverse(); this.draw(v, F.cv[1]); F.p = 0;
+      if (++F.n === 1) { F.draw(now); v.after(F.box); this.layer && this.layer.style.setProperty('--blur', this.cf() ? 'none' : `blur(${Cfg.v.blur}px)`); Beat.add(F.draw); }
     };
     v.requestVideoFrameCallback(frame);
   },
-  plainV(v) { if (!v._fade) return; const f = v._fade; v._fade = null; f.box.remove(); },
+  plainV(v) { if (!v || !v._fade) return; const f = v._fade; v._fade = null; Beat.drop(f.draw); f.box.remove(); },
   // Чёткий текст: под блоками ВК лежит тот же фон, но мягкий — мелкие детали не спорят с буквами.
   // Холст маленький, поэтому это почти ничего не стоит, в отличие от backdrop-filter
   small(src, c, mix = 1) {
@@ -334,19 +342,19 @@ const Look = {
   // soft — старый фон остаётся снизу, пока новый проявляется
   drop(soft) {
     const l = this.layer, url = this.url;
-    if (l) { const v = l.querySelector('video'); if (v) v.pause(); if (soft && !D.hidden) { move(l, [{ opacity: 1 }, { opacity: 0 }], 700).then(() => l.remove()); } else l.remove(); }
+    if (l) { const v = l.querySelector('video'); if (v) { v.pause(); if (v._fade) Beat.drop(v._fade.draw); } if (soft && !D.hidden) { move(l, [{ opacity: 1 }, { opacity: 0 }], 700).then(() => l.remove()); } else l.remove(); }
     this.layer = null;
     if (url) setTimeout(() => URL.revokeObjectURL(url), 1500);
     this.url = '';
   },
   fit() {
     const l = this.layer, st = (e, k, v) => { if (e && e.style[k] !== v && e['_' + k] !== v) { e['_' + k] = v; e.style[k] = v; } };
-    if (!l) { st(Snow.cv, 'clipPath', ''); return; }
+    if (!l) { Snow.cut = []; return; }
     const [, soft, , shade, bare] = l.children;
     if (this.where() === 'chat') {
       const m = D.querySelector('.VKCOMMessenger__reforgedRoot .ConvoMain, .MEApp .ConvoMain'), r = m && m.getBoundingClientRect();
       for (const e of [soft, shade]) st(e, 'clipPath', 'none');
-      st(bare, 'display', 'none'); st(Snow.cv, 'clipPath', '');
+      st(bare, 'display', 'none'); Snow.cut = [];
       if (!r || !r.width) { l.style.display = 'none'; return; }
       Object.assign(l.style, { display: '', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
       return;
@@ -358,8 +366,8 @@ const Look = {
     for (const e of [soft, shade]) st(e, 'clipPath', path ? `path("${path}")` : 'inset(100%)');
     st(bare, 'display', q ? 'block' : 'none');
     if (q) { st(bare, 'left', Math.round(q[0]) + 'px'); st(bare, 'top', Math.round(q[1]) + 'px'); st(bare, 'width', Math.round(q[2]) + 'px'); st(bare, 'height', Math.round(q[3]) + 'px'); }
-    // снег за страницей не должен мелькать между строк
-    st(Snow.cv, 'clipPath', Cfg.v.snow === 'back' && path ? `path(evenodd, "M0 0H${innerWidth}V${innerHeight}H0Z${path}")` : '');
+    // снег за страницей не должен мелькать между строк. clip-path на весь экран стоил треть процессора, поэтому стираем на самом холсте
+    Snow.cut = Cfg.v.snow === 'back' ? out : [];
   },
   fx() {
     const v = this.layer && this.layer.querySelector('video');
@@ -369,7 +377,7 @@ const Look = {
     const r = Math.max(.0625, s);
     if (s && v.playbackRate !== r) { clearTimeout(this.rt); const set = () => { v.playbackRate = v.defaultPlaybackRate = r; }; v.paused ? set() : (this.rt = setTimeout(set, 120)); }
     if (s && (s < 1 || Cfg.v.blur)) this.smooth(v); else if (s) this.plainV(v);
-    s && !still.matches && !D.hidden ? v.play().catch(() => {}) : v.pause();
+    s && !still.matches && !D.hidden && !Rest.on ? v.play().catch(() => {}) : v.pause();
   },
 };
 const BG_CSS = `
@@ -384,5 +392,5 @@ const BG_CSS = `
 .vks-bgi > img, .vks-bgi > video, .vks-bgi > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .vks-bgi > .vks-low { inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px); filter: blur(24px); }
 .vks-bgi > .vks-1st { inset: 0; width: 100%; height: 100%; filter: none; }
-.vks-fr { position: absolute; inset: 0; isolation: isolate; } .vks-fr canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; } .vks-fr canvas:last-child { z-index: 2147483647; }
+.vks-fr { position: absolute; inset: 0; isolation: isolate; } .vks-fr canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 `;
