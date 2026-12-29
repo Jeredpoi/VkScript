@@ -127,6 +127,11 @@ const Look = {
         body.body_im #layout_wrapper_root { --spa-layout-width: min(${w}, 100vw) !important; }
         body.body_im .side_bar ~ #page_body { width: calc(min(${w}, 100vw) - 30px - 149px - 32px) !important; }`);
     }
+    // ВК держит сообщения узким столбиком посреди чата
+    if (c.wide) {
+      out.push(`.ConvoMain { --convoMainMaxWidth: 100% !important; --messageMaxContentWidth: 100% !important; } .MEAppConfig:not(.MEAppConfig__withoutBubbles) .ConvoMain { --messageMaxWidth: 760px !important; }
+        .ConvoMain .ConvoHistory__messageBlock--withoutBubbles { max-width: 100% !important; justify-content: flex-start !important; } .ConvoMain :is(.vks-ghost, .vks-vers) { max-width: 100%; }`);
+    }
     const G = '.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]';
     out.push(`${G} { transition: opacity .7s, transform .7s; } @starting-style { ${G} { opacity: 0; transform: translateY(-24px); } }`);
     if (!c.garland) out.push(`:is(${G}) { opacity: 0 !important; transform: translateY(-24px); pointer-events: none !important; ${this.noGar ? 'display: none !important;' : ''} }`);
@@ -325,7 +330,7 @@ const Look = {
     const side = D.querySelector('#layout_sidebar') || D.querySelector('.side_bar_inner'), b = side && side.getBoundingClientRect(), wid = box('.vks-wid');
     let bare = null;
     if (b && b.width && b.height) {
-      const last = Wid.box && [...Wid.box.children].filter(e => e.style.display !== 'none').pop(), end = Math.max(side.id ? (side.firstElementChild || side).getBoundingClientRect().bottom - 6 : b.bottom, wid && last ? last.getBoundingClientRect().bottom + 10 : 0);
+      const end = Math.max(side.id ? (side.firstElementChild || side).getBoundingClientRect().bottom - 6 : b.bottom, wid && Wid.box.style.visibility !== 'hidden' ? wid.bottom + 10 : 0);
       const x = Math.max(2, b.left - 18); // подписи внизу меню ВК начинает левее пунктов
       bare = [x, b.top + 8, b.left + Math.min(b.width, 170) - 4 - x, end - b.top - 8, 10]; out.push(bare);
     }

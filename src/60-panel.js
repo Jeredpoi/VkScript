@@ -230,7 +230,7 @@ const Panel = {
       this.range('Текст', 'size', 11, 22, ' px', 13),
       ...(flat ? [] : [this.range('Скругление', 'radius', 0, 24, ' px', 14), this.color('Чужие пузыри', 'bubIn', '#26282c'), this.color('Мои пузыри', 'bubOut', '#2b5278')]),
       this.pick('Аватарки', 'ava', [['', 'Круг'], ['soft', 'Мягкие'], ['square', 'Квадрат']]),
-      this.pick('Ширина', 'width', [[0, 'Как в ВК'], [85, '85%'], [100, 'Вся']]),
+      this.pick('Ширина', 'width', [[0, 'Как в ВК'], [85, '85%'], [100, 'Вся']]), this.flag('Сообщения на всю ширину чата', 'wide'),
       D.querySelector('.ny-garland, #ny-garland, #ny_garland, [class*="GarlandParts__"]') || !c.garland ? this.flag('Гирлянда', 'garland') : null,
       still.matches ? null : this.snow(),
       this.range('Стикеры', 'stk', 30, 100, '%'),
@@ -238,7 +238,7 @@ const Panel = {
       this.fold('Свой CSS', 'css', () => h('textarea', { class: 'inp code', rows: 4, spellcheck: false, 'aria-label': 'Свой CSS', onchange: e => Cfg.set({ css: e.target.value }) }, c.css)),
       this.sure('Сбросить фон и вид', () => {
         const d = structuredClone(Cfg.def);
-        for (const k of ['del', 'mine', 'edits', 'keep', 'noRead', 'noType', 'readOf', 'typeOf', 'fast', 'tpl', 'tplOn', 'askCall', 'noPlayed', 'noStat', 'tags', 'tagOf', 'sort', 'veil', 'vName', 'vAva', 'vText', 'vList', 'vAtt', 'vPow', 'vHover', 'vKey', 'wid', 'wNote', 'wName', 'wDate']) d[k] = c[k];
+        for (const k of ['del', 'mine', 'edits', 'keep', 'noRead', 'noType', 'readOf', 'typeOf', 'fast', 'tpl', 'tplOn', 'askCall', 'noPlayed', 'noStat', 'tags', 'tagOf', 'sort', 'veil', 'vName', 'vAva', 'vText', 'vList', 'vAtt', 'vPow', 'vHover', 'vKey', 'wid', 'wFold', 'wTodo', 'wEnd', 'wNote', 'wName', 'wDate']) d[k] = c[k];
         for (const b of [c.bg, ...Object.values(c.chatBg)]) if (b.f) Files.del(b.f).catch(() => {});
         this.save(d);
       })].filter(Boolean));
@@ -251,7 +251,6 @@ const Panel = {
     this.body.append(...all.flatMap(k => {
       const i = c.wid.indexOf(k), id = 'w-' + k;
       return [h('div', { class: 'opt' }, h('label', { for: id, class: 'grow' }, name[k]),
-        i >= 0 && Wid.live.has(k) && Wid.live.get(k).el._cut ? h('span', { class: 'cut' }, 'не влезает') : null,
         i > 0 ? h('button', { type: 'button', class: 'ic sm', title: 'Выше', 'aria-label': name[k] + ': выше', onclick: () => { const w = [...c.wid]; w.splice(i, 1); w.splice(i - 1, 0, k); set(w); } }, icon('lift', 14)) : null,
         h('input', { type: 'checkbox', role: 'switch', class: 'sws', id, checked: i >= 0, onchange: e => set(e.target.checked ? [...c.wid, k] : c.wid.filter(x => x !== k)) })),
       k === 'ny' && i >= 0 ? h('div', { class: 'line' }, h('input', { type: 'text', class: 'inp', maxlength: 40, placeholder: 'До Нового года', 'aria-label': 'Название отсчёта', value: c.wName, onchange: e => Cfg.set({ wName: e.target.value.trim() }) }),
@@ -347,7 +346,6 @@ button { border: 0; background: none; padding: 0; cursor: pointer; text-align: l
 .box { transform-origin: 0 100%; transition: opacity .16s, transform .2s cubic-bezier(.2,.7,.3,1); }
 @starting-style { .box:not([hidden]) { opacity: 0; transform: translateY(12px) scale(.97); } }
 .pop { animation: pop .14s cubic-bezier(.2,.7,.3,1); } @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
-.cut { color: var(--tx2); margin-right: 8px; }
 .seg button, .lnk, nav button, .ic, .btn, .walls img, .themes i { transition: color .15s, background .15s, box-shadow .15s, filter .15s; } .dot { transition: box-shadow .12s, transform .12s; } .dot:hover { transform: scale(1.12); }
 .over .box, .over .pop, .over .toast { box-shadow: 0 0 0 1px var(--ln), 0 8px 28px rgba(0,0,0,.45); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

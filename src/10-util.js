@@ -98,9 +98,9 @@ function diff(a, b) {
 const Cfg = {
   def: {
     theme: '', accent: '', bg: { k: '' }, chatBg: {}, bgWhere: 'page', dim: 35, blur: 0, solid: 82, speed: 25,
-    font: '', size: 0, radius: -1, bubIn: '', bubOut: '', ava: '', width: 0, garland: true, css: '',
+    font: '', size: 0, radius: -1, bubIn: '', bubOut: '', ava: '', width: 0, wide: true, garland: true, css: '',
     del: true, mine: false, edits: 'chip', keep: 30, noRead: false, noType: false, readOf: {}, typeOf: {}, fast: true, tags: {}, tagOf: {}, sort: '',
-    tpl: [], tplOn: true, askCall: true, noPlayed: false, noStat: true, adm: true, snow: '', wid: [], wNote: '', wName: '', wDate: '', clear: true, rest: true, foot: false, fc: true, veil: false, stk: 100,
+    tpl: [], tplOn: true, askCall: true, noPlayed: false, noStat: true, adm: true, snow: '', wid: [], wFold: [], wTodo: [], wEnd: 0, wNote: '', wName: '', wDate: '', clear: true, rest: true, foot: false, fc: true, veil: false, stk: 100,
     vName: true, vAva: true, vText: false, vList: false, vAtt: false, vPow: 6, vHover: true, vKey: '',
   },
   v: null, subs: [],
@@ -113,7 +113,10 @@ const Cfg = {
     for (const k of ['readOf', 'typeOf', 'tags', 'tagOf', 'chatBg']) v[k] = obj(v[k]);
     v.bg = obj(v.bg);
     if (typeof v.snow !== 'string') v.snow = v.snow ? 'front' : '';
-    v.wid = Array.isArray(v.wid) ? [...new Set(v.wid)].filter(k => ['clock', 'cal', 'ny', 'wait', 'day', 'note'].includes(k)) : [];
+    v.wid = Array.isArray(v.wid) ? [...new Set(v.wid)].filter(k => ['clock', 'cal', 'ny', 'wait', 'last', 'todo', 'timer', 'day', 'note'].includes(k)) : [];
+    v.wFold = Array.isArray(v.wFold) ? v.wFold : [];
+    v.wTodo = Array.isArray(v.wTodo) ? v.wTodo.filter(x => x && typeof x.t === 'string' && x.t) : [];
+    v.wEnd = num(v.wEnd);
     for (const k of ['wNote', 'wName', 'wDate']) if (typeof v[k] !== 'string') v[k] = '';
     v.tpl = Array.isArray(v.tpl) ? v.tpl.filter(x => typeof x === 'string' && x) : [];
     // 0.1: рисованные фоны и часть тем убраны — ставим близкие
